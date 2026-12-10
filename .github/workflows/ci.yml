@@ -29,6 +29,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install frontend dependencies (for cross-stack XSS/markdown tests)
+        working-directory: frontend
+        run: npm ci
+
       - name: Run Integration Tests (node:test + supertest)
         run: npm test
         env:

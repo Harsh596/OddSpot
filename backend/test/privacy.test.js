@@ -87,7 +87,6 @@ describe('Privacy & Anti-Trilateration Integration Tests', () => {
 
   it('3. Feed appearance of hideExact post depends strictly on fuzzed-point distance (Part A radius-probing fix)', async () => {
     // True coordinates: [77.59489, 12.97184]
-    // Fuzzed coordinates (step 0.005): [77.595, 12.970]
     const postRes = await request(app)
       .post('/api/posts')
       .set('Authorization', `Bearer ${user.token}`)
@@ -99,19 +98,22 @@ describe('Privacy & Anti-Trilateration Integration Tests', () => {
         country: 'India',
         hideExact: true,
       });
+    assert.equal(postRes.status, 201);
     const postId = postRes.body._id;
+    const [fuzzedLng, fuzzedLat] = postRes.body.location.coordinates;
 
-    // Query 1: from [77.5950, 12.9705], ~55m away from fuzzed point, snapped radius = 1000m -> MUST APPEAR
+    // Query 1: directly at returned fuzzed coordinates (0m away from feedLocation), snapped radius = 1000m -> MUST APPEAR
     const nearRes = await request(app)
-      .get('/api/posts/nearby?lat=12.9705&lng=77.5950&maxDistance=1000');
+      .get(`/api/posts/nearby?lat=${fuzzedLat}&lng=${fuzzedLng}&maxDistance=1000`);
 
     assert.equal(nearRes.status, 200);
     const nearFound = nearRes.body.posts.some((p) => p._id === postId);
     assert.equal(nearFound, true, 'Must appear when within fuzzed radius');
 
-    // Query 2: from [77.5950, 12.9600], ~1110m away from fuzzed point, snapped radius = 1000m -> MUST BE EXCLUDED
+    // Query 2: ~1280m south of fuzzed point, snapped radius = 1000m -> MUST BE EXCLUDED
+    const awayLat = (fuzzedLat - 0.0115).toFixed(6);
     const awayRes = await request(app)
-      .get('/api/posts/nearby?lat=12.9600&lng=77.5950&maxDistance=1000');
+      .get(`/api/posts/nearby?lat=${awayLat}&lng=${fuzzedLng}&maxDistance=1000`);
 
     assert.equal(awayRes.status, 200);
     const awayFound = awayRes.body.posts.some((p) => p._id === postId);

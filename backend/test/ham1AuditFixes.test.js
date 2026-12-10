@@ -353,6 +353,7 @@ describe('ham1: Comprehensive Security, Feed & Integrity Remediation', () => {
 
   test('FEED-1: GET /api/v1/feed/home supports sort=distance with lat/lng in default and rules modes', async () => {
     const author = await createTestUser();
+    const author2 = await createTestUser();
     const reader = await createTestUser();
 
     const nearRes = await createTestPost(author.token, {
@@ -360,7 +361,7 @@ describe('ham1: Comprehensive Security, Feed & Integrity Remediation', () => {
       latitude: 12.9716,
       longitude: 77.5946,
     });
-    const farRes = await createTestPost(author.token, {
+    const farRes = await createTestPost(author2.token, {
       title: 'Far Hillside Bunker',
       latitude: 13.0716, // ~11.1 km north
       longitude: 77.5946,
@@ -384,7 +385,7 @@ describe('ham1: Comprehensive Security, Feed & Integrity Remediation', () => {
     await models.User.findByIdAndUpdate(reader.id, {
       feedConfig: {
         mode: 'rules',
-        rules: { sortBy: 'distance', maxDistanceKm: 5 },
+        rules: { version: 1, sortBy: 'distance', maxDistanceKm: 5 },
       },
     });
 
