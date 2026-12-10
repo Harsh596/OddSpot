@@ -2039,6 +2039,57 @@
           }
         }
       }
+    },
+    "/cron/maintenance": {
+      "post": {
+        "summary": "Run scheduled maintenance jobs (expired cleanup, hot-score decay, optional reconciliation)",
+        "tags": [
+          "Operations"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "reconcile",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reconcile": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Maintenance run completed (results per job)"
+          },
+          "401": {
+            "description": "Invalid or missing CRON_SECRET"
+          },
+          "503": {
+            "description": "CRON_SECRET not configured"
+          }
+        }
+      }
     }
   },
   "components": {

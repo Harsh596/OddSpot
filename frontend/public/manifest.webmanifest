@@ -1,0 +1,17 @@
+{
+  "name": "OddSpot — Campus & City Oddity Field Log",
+  "short_name": "OddSpot",
+  "description": "Discover, reveal, and log unusual places around your campus and city with privacy-first GPS mechanics.",
+  "start_url": "/#/",
+  "display": "standalone",
+  "background_color": "#FFFDF9",
+  "theme_color": "#FFFDF9",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

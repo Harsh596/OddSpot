@@ -78,20 +78,27 @@ MongoDB Atlas **M0** provides **512 MB storage**, **500 concurrent connections**
 ### A. MongoDB Atlas M0 (Manual / User-Owned Actions)
 1. **Provision Cluster**: Create a free **M0** Sandbox cluster (`oddspot` database) in the region closest to your Vercel Functions (`iad1` / US-East or nearest campus region).
 2. **Database User & Network**: Create a least-privilege DB user (`readWrite` on `oddspot`) and configure Atlas Network Access (`0.0.0.0/0` only alongside a strong password + TLS if deploying from Vercel dynamic IPs, until NAT/peering is used).
-3. **Sync Indexes & Validation on Staging/Production** *(against your live `MONGODB_URI`)*:
+3. **Validate Env, Sync Indexes & Apply Validators** *(against your live `MONGODB_URI`)*:
    - Keep the **exact 3 files** in [`backend/migrations/`](../backend/migrations/) (`001_initial_indexes.js`, `002_backfill_feed_location_and_place_keys.js`, `003_apply_collmod_validators.js`) intact.
    - Run:
      ```bash
      cd backend
+     npm run preflight                      # Zero-DB check of env secrets & config
      MONGODB_URI="<your-atlas-uri>" npm run db:sync
      MONGODB_URI="<your-atlas-uri>" node scripts/applySchemaValidation.js
      ```
-4. **Monitor Storage Budget Weekly**:
+4. **Seed Your Flagship Campus Chapter & Starter Spots (Optional)**:
+   ```bash
+   cd backend
+   npm run seed:campus -- --dry-run --campus "Your Campus" --city "City" --country "United States" --lat 37.8719 --lng -122.2585
+   MONGODB_URI="<your-atlas-uri>" npm run seed:campus -- --campus "Your Campus" --city "City" --country "United States" --lat 37.8719 --lng -122.2585 --admin-email "you@campus.edu" --admin-password "<strong-password>"
+   ```
+5. **Monitor Storage Budget Weekly**:
    ```bash
    cd backend
    MONGODB_URI="<your-atlas-uri>" node scripts/storageReport.js
    ```
-5. **Post-Launch Atlas Optimizations (At Your Discretion)**:
+6. **Post-Launch Atlas Optimizations (At Your Discretion)**:
    - **Prune Legacy Indexes**: Once no legacy queries filter on un-normalized `place.city`/`place.country`, inspect index usage (`$indexStats`) in Atlas and drop the 3 legacy compatibility indexes on `posts` (`place.city_1_place.country_1_createdAt_-1`, `place.city_1_place.country_1_meter.score_-1`, `tier_1_place.country_1_meter.score_-1`) to reclaim index RAM.
    - **Optional `AuditLog` TTL**: If `auditlogs` grows beyond ~50 MB after months of moderation, decide on an archival export (`jsonBackupRestore.js`) or add an `expireAfterSeconds` policy in `AuditLog.js`.
 
@@ -106,15 +113,18 @@ Deploy **Frontend** (`Root Directory: frontend`, uses [`frontend/vercel.json`](.
 | **Backend** | `FUZZ_SECRET` | Required | Independent random string (`>= 32` chars) for coordinate HMAC fuzzing |
 | **Backend** | `FRONTEND_URL` | Required | Exact Vercel frontend URL (comma-separated if custom domain + `.vercel.app`) |
 | **Backend** | `TRUST_PROXY` | Recommended | `1` (so rate limiters see real client IP behind Vercel edge proxy) |
+| **Backend** | `CRON_SECRET` | Recommended | Random secret (`>= 16` chars) protecting `POST /api/v1/cron/maintenance` |
+| **Backend** | `RESEND_API_KEY` / `MAIL_FROM` | Optional | Resend free-tier API key & sender address (falls back to console when unset) |
 | **Backend** | `METRICS_TOKEN` | Recommended | Random bearer token if scraping `/metrics` in production |
 | **Backend** | `UPLOAD_PROVIDER` | Optional | `allowlist` (default, `$0`) · `cloudinary` · `r2` |
 | **Backend** | `IMAGE_HOST_ALLOWLIST` | Optional | Comma-separated hostnames (e.g. `res.cloudinary.com,images.unsplash.com`) |
 | **Backend** | `GEOCODER_ENABLED` | Optional | Keep `false` unless you configure a compliant geocoding endpoint |
 | **Frontend** | `VITE_API_URL` | Required | `https://<your-backend>.vercel.app/api` |
 | **Frontend** | `VITE_CARTO_API_KEY` | Optional | Carto / tile key if using Carto Voyager basemap |
+| **Frontend** | `VITE_CAMPUS_*` | Optional | `VITE_CAMPUS_NAME`, `VITE_CAMPUS_CITY`, `VITE_CAMPUS_COUNTRY`, `VITE_CAMPUS_LAT`, `VITE_CAMPUS_LNG`, `VITE_CAMPUS_RADIUS_M`, `VITE_CAMPUS_SECTORS` |
 
-### C. Optional Free-Tier Add-Ons (Deferred Until Needed)
-- **EXIF-Stripped Image Uploads**: Enable `UPLOAD_PROVIDER=cloudinary` (`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`) with `fl_strip_profile` transformation or Cloudflare R2 (`UPLOAD_PROVIDER=r2` + Worker EXIF stripper) before allowing raw phone uploads.
-- **Transactional Email**: Wire **Resend** free tier (`3,000 emails/mo`) or SMTP credentials into [`backend/services/mailer.js`](../backend/services/mailer.js) (currently console/in-memory transport) before turning on campus email verification links in production.
-- **Scheduled Hot-Score Decay on Serverless**: Since Vercel serverless lambdas do not run persistent `setInterval` timers cleanly, schedule an external free cron (e.g., GitHub Actions workflow every 6h) to execute `refreshHotScoresJob` / `reconcileCounters.js` if you want automated time decay between interactions.
+### C. Optional Free-Tier Add-Ons (Enabled via Config)
+- **EXIF-Stripped Image Uploads**: Enable `UPLOAD_PROVIDER=cloudinary` (`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`) with `fl_strip_profile` transformation (wired in `CreatePost.jsx` multipart POST uploads) or Cloudflare R2 (`UPLOAD_PROVIDER=r2` + Worker EXIF stripper) before allowing raw phone uploads.
+- **Transactional Email**: [`backend/services/mailer.js`](../backend/services/mailer.js) already includes a zero-dependency **Resend** adapter (`RESEND_API_KEY` + `MAIL_FROM`), falling back to console logging until configured.
+- **Scheduled 6h Maintenance Cron**: Set `CRON_SECRET` in Vercel Backend and add GitHub repository variable `ODDSPOT_API_URL` (`https://<your-backend>.vercel.app/api`) + secret `CRON_SECRET` so [`.github/workflows/maintenance-cron.yml`](../.github/workflows/maintenance-cron.yml) invokes `POST /api/v1/cron/maintenance` every `6h`.
 - **Distributed Cache / Rate Limit Offload**: If Atlas M0 CRUD throughput ever spikes due to `RateLimit` hits under viral campus traffic, swap the store inside [`backend/middleware/rateLimiter.js`](../backend/middleware/rateLimiter.js) to **Upstash Redis** free tier (`500K commands/mo`).

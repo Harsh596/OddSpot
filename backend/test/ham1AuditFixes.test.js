@@ -398,4 +398,58 @@ describe('ham1: Comprehensive Security, Feed & Integrity Remediation', () => {
     assert.equal(rulesFeedRes.body.posts[0]._id, nearRes.body._id);
     assert.equal(rulesFeedRes.body.posts[0].authorId.username, author.username);
   });
+
+  test('CRON-1: POST /api/v1/cron/maintenance enforces CRON_SECRET and runs jobs when authorized', async () => {
+    const origSecret = process.env.CRON_SECRET;
+    try {
+      delete process.env.CRON_SECRET;
+      const unconfiguredRes = await request(app).post('/api/v1/cron/maintenance');
+      assert.equal(unconfiguredRes.status, 503);
+
+      process.env.CRON_SECRET = 'super-secure-cron-secret-123456';
+      const unauthRes = await request(app)
+        .post('/api/v1/cron/maintenance')
+        .set('Authorization', 'Bearer wrong-secret-value');
+      assert.equal(unauthRes.status, 401);
+
+      const okRes = await request(app)
+        .post('/api/v1/cron/maintenance')
+        .set('Authorization', 'Bearer super-secure-cron-secret-123456')
+        .send({});
+      assert.equal(okRes.status, 200);
+      assert.equal(okRes.body.ok, true);
+      assert.ok(okRes.body.results.cleanup);
+      assert.ok(okRes.body.results.hotScores);
+      assert.equal(okRes.body.results.reconcile.skipped, true);
+    } finally {
+      if (origSecret !== undefined) process.env.CRON_SECRET = origSecret;
+      else delete process.env.CRON_SECRET;
+    }
+  });
+
+  test('PREFLIGHT-1: runPreflightChecks rejects placeholders/short secrets and accepts valid serverless config', () => {
+    const { runPreflightChecks } = require('../scripts/preflightCheck');
+
+    const bad = runPreflightChecks({
+      NODE_ENV: 'production',
+      MONGODB_URI: 'mongodb+srv://<db-user>:<db-password>@<cluster>.mongodb.net/oddspot',
+      JWT_SECRET: 'short',
+      FUZZ_SECRET: 'short',
+      FRONTEND_URL: '*',
+    });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.length >= 4);
+
+    const good = runPreflightChecks({
+      NODE_ENV: 'production',
+      MONGODB_URI: 'mongodb+srv://app:realpass@cluster0.example.mongodb.net/oddspot?retryWrites=true&w=majority',
+      JWT_SECRET: 'real-production-jwt-secret-key-at-least-32-chars',
+      FUZZ_SECRET: 'real-production-fuzz-secret-key-at-least-32-chars',
+      FRONTEND_URL: 'https://oddspot.vercel.app',
+      TRUST_PROXY: '1',
+      CRON_SECRET: 'cron-secret-at-least-16-chars',
+    });
+    assert.equal(good.ok, true);
+    assert.equal(good.errors.length, 0);
+  });
 });

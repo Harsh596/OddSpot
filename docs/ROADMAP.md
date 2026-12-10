@@ -20,8 +20,8 @@ flowchart LR
 | Task | Owner | Concrete Deliverable / Command |
 | --- | --- | --- |
 | **1. Merge & Online CI Verification** | Developer | Install deps & run full backend tests/frontend build in CI or online machine: `cd backend && npm ci && npm test && npm run test:smoke` and `cd frontend && npm ci && npm run lint && npm run build` |
-| **2. Atlas M0 Cluster Setup** | Developer / Ops | Provision Atlas M0 (`oddspot`), create least-privilege DB user, sync indexes (`npm run db:sync`), apply schema validation (`node scripts/applySchemaValidation.js`) — see [Checklist](DATA_AND_OPTIMIZATION.md#4-user-owned-database--free-tier-setup-checklist) |
-| **3. Two Vercel Projects** | Developer / Ops | Deploy `frontend/` (`VITE_API_URL`, optional `VITE_CARTO_API_KEY`) and `backend/` (`MONGODB_URI`, `NODE_ENV=production`, `JWT_SECRET`, `FUZZ_SECRET`, `FRONTEND_URL`, `TRUST_PROXY=1`) |
+| **2. Atlas M0 Cluster Setup** | Developer / Ops | Provision Atlas M0 (`oddspot`), run `npm run preflight` to validate env secrets, sync indexes (`npm run db:sync`), apply schema validation (`node scripts/applySchemaValidation.js`) — see [Checklist](DATA_AND_OPTIMIZATION.md#4-user-owned-database--free-tier-setup-checklist) |
+| **3. Two Vercel Projects** | Developer / Ops | Deploy `frontend/` (`VITE_API_URL`, `VITE_CAMPUS_*` presets, optional `VITE_CARTO_API_KEY`) and `backend/` (`MONGODB_URI`, `NODE_ENV=production`, `JWT_SECRET`, `FUZZ_SECRET`, `FRONTEND_URL`, `TRUST_PROXY=1`, `CRON_SECRET`) |
 | **4. Cold-Start Smoke Check** | Developer | Hit `/api/v1/ready` (`db: "up"`), test signup -> email console log -> create campus spot on map -> 300m reveal -> 50m visit -> account delete round-trip |
 
 **Exit Gate**: Zero failing automated tests, Vercel preview green, `/api/v1/ready` returns `200`, and no demo credential UI renders in production build.
@@ -33,10 +33,11 @@ flowchart LR
 **Goal**: Prove core physical loop satisfaction (`Explore -> 300m Reveal -> 50m Check-In -> Oddometer`) inside one campus before opening public registration.
 
 - **Seed Initial Campus Content**:
-  - Create `1` flagship campus Community Chapter (e.g., `/c/your-campus`) and `10–15` high-quality starter spots (mix public landmarks and `hideExact: true` "secret nook" puzzles so testers try both workflows).
+  - Run `npm run seed:campus` against your Atlas URI (preview first with `npm run seed:campus -- --dry-run`) to bootstrap `1` flagship campus Community Chapter, an admin account, and starter landmarks (public + `hideExact: true`), then expand to `10–15` curated campus spots.
+  - Set `VITE_CAMPUS_NAME`, `VITE_CAMPUS_LAT`, `VITE_CAMPUS_LNG`, and `VITE_CAMPUS_SECTORS` on Vercel Frontend so scouts land directly on campus sector quick-jump chips in `ExplorePage`.
 - **Zero-Cost Media & Moderation**:
   - Keep `UPLOAD_PROVIDER=allowlist` (zero external credentials) or curated starter hosts (`IMAGE_HOST_ALLOWLIST`).
-  - Designate `1–2` trusted student moderators to triage `/mod` queues and verify `POST /api/v1/mod/posts/:id/velocity` controls.
+  - Designate `1–2` trusted student moderators via the **Users & Roles** tab in `AdminPage` and verify the `POST /api/v1/mod/posts/:id/velocity` freeze/unfreeze controls.
 - **Weekly Telemetry Check**:
   - Run `node backend/scripts/storageReport.js` once per week against M0.
   - Collect scout qualitative feedback on GPS accuracy in dorm/courtyard canyons and tune campus starter tags.
@@ -52,13 +53,12 @@ flowchart LR
 - **Turn On Free-Tier Managed Media**:
   - Configure **Cloudinary Free Tier** (`UPLOAD_PROVIDER=cloudinary` with `fl_strip_profile`) **or** **Cloudflare R2 Free Tier** (`UPLOAD_PROVIDER=r2` + EXIF-stripping Worker) so students upload spot and Then-and-Now photos straight from phones without leaking smartphone GPS EXIF tags.
 - **Turn On Transactional Email**:
-  - Plug **Resend Free Tier** (`3,000 emails/mo`) or SMTP into [`backend/services/mailer.js`](../backend/services/mailer.js) for verified signup and password resets.
-- **Automated Serverless Maintenance Cron**:
-  - Add a scheduled GitHub Actions job (every `6h`) calling a protected admin/ops script or running `refreshHotScoresJob` + `reconcileCounters.js` safely inside `JobLock` so serverless cold starts stay fast without missing decay ticks.
-- **Campus Growth Features (Incremental on Existing Schema)**:
-  - **Campus Sector Bookmarks**: Preset quad/hostel/library quick-jump chips in `ExplorePage`.
+  - Set `RESEND_API_KEY` + `MAIL_FROM` (`3,000 emails/mo` free tier) in Vercel Backend to activate [`backend/services/mailer.js`](../backend/services/mailer.js)'s built-in Resend adapter for verification and password resets.
+- **Activate Automated Serverless Maintenance Cron**:
+  - Add GitHub repository variable `ODDSPOT_API_URL` and secret `CRON_SECRET` (matching Vercel Backend) so [`.github/workflows/maintenance-cron.yml`](../.github/workflows/maintenance-cron.yml) hits `POST /api/v1/cron/maintenance` every `6h` inside `JobLock`.
+- **Campus Engagement Features**:
+  - **Campus Sector Bookmarks & Offline Drafts**: Already wired (`CAMPUS_SECTORS` chips in `ExplorePage` + offline banner & `localStorage` draft saving in `CreatePost`).
   - **Orientation Quests**: Tag seasonal spots (`orientation-week`) and award existing `User.badges` (`explorer-tier-1`, etc.) upon `N` verified visits.
-  - **Offline Draft Queue**: Cache `CreatePost` notes/photos in `localStorage` when subterranean basements lose signal.
 
 **Exit Gate**: Steady weekly active scouts (`>= 20%` of DAU), verified check-ins growing cleanly, and Atlas M0 storage still well below `380 MB`.
 

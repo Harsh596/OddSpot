@@ -1,0 +1,38 @@
+name: Scheduled Maintenance Cron
+
+on:
+  schedule:
+    # Run every 6 hours to sweep expired tokens/records and refresh hotScore decay on Vercel serverless
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      reconcile:
+        description: 'Also run counter reconciliation'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+jobs:
+  trigger-maintenance:
+    name: Trigger Serverless Maintenance
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Call /api/v1/cron/maintenance
+        env:
+          ODDSPOT_API_URL: ${{ vars.ODDSPOT_API_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          RECONCILE: ${{ github.event.inputs.reconcile || 'false' }}
+        run: |
+          if [ -z "$ODDSPOT_API_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Skipping maintenance cron: set GitHub repo variable ODDSPOT_API_URL (e.g. https://<backend>.vercel.app/api) and secret CRON_SECRET to enable."
+            exit 0
+          fi
+          TARGET_URL="${ODDSPOT_API_URL%/}/v1/cron/maintenance"
+          curl -fsS -X POST "$TARGET_URL" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"reconcile\": $RECONCILE}"

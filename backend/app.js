@@ -16,6 +16,7 @@ const notificationsRoutes = require('./routes/notifications');
 const communitiesRoutes = require('./routes/communities');
 const uploadsRoutes = require('./routes/uploads');
 const adminRoutes = require('./routes/admin');
+const cronRoutes = require('./routes/cron');
 const errorHandler = require('./middleware/errorHandler');
 const requestLogger = require('./middleware/requestLogger');
 const { metricsMiddleware, metricsHandler } = require('./services/metrics');
@@ -298,6 +299,7 @@ function createApp() {
   apiRouter.use('/communities', communitiesRoutes);
   apiRouter.use('/uploads', uploadsRoutes);
   apiRouter.use('/admin', adminRoutes);
+  apiRouter.use('/cron', cronRoutes);
 
   // 404 handler for unmatched /api routes
   apiRouter.use((req, res) => {

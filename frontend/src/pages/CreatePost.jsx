@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { MarkdownEditor } from '../components/markdown/MarkdownEditor';
 import { SafetyChecklist } from '../components/safety/SafetyChecklist';
 import { OddspotMap } from '../components/map/OddspotMap';
+import { CAMPUS_CONFIG } from '../config/campus';
 
 const DRAFT_STORAGE_KEY = 'oddspot_draft_post';
 
@@ -44,9 +45,9 @@ export function CreatePost({ navigate }) {
   const [body, setBody] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
-  const [city, setCity] = useState('');
+  const [city, setCity] = useState(CAMPUS_CONFIG.configured ? CAMPUS_CONFIG.city : '');
   const [state, setState] = useState('');
-  const [country, setCountry] = useState('');
+  const [country, setCountry] = useState(CAMPUS_CONFIG.configured ? CAMPUS_CONFIG.country : '');
   const [images, setImages] = useState(['']);
   const [tags, setTags] = useState('');
   const [hideExact, setHideExact] = useState(false);
@@ -77,8 +78,20 @@ export function CreatePost({ navigate }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [hasDraft, setHasDraft] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
 
   const initialLoadedRef = useRef(false);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // Load nearby communities and match ?community=slug query param if present
   useEffect(() => {
@@ -513,6 +526,15 @@ export function CreatePost({ navigate }) {
           </button>
         )}
       </div>
+
+      {!isOnline && (
+        <div
+          className="alert-info"
+          style={{ marginBottom: '12px', borderLeft: '4px solid #f59e0b' }}
+        >
+          📡 <strong>Offline mode:</strong> Your notes, tags, and image URLs stay auto-saved locally in this browser. Reconnect to publish to the map.
+        </div>
+      )}
 
       {error && <div className="alert-error">{error}</div>}
 
@@ -960,10 +982,12 @@ export function CreatePost({ navigate }) {
         <button
           type="submit"
           className="btn-primary"
-          disabled={submitting}
+          disabled={submitting || !isOnline}
           style={{ minHeight: '48px', fontSize: '1rem', fontWeight: 800 }}
         >
-          {submitting
+          {!isOnline
+            ? 'Offline — Draft Saved Locally'
+            : submitting
             ? 'Publishing Find...'
             : type === 'identify'
             ? 'Post Question to Community'

@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { OddspotMap } from '../components/map/OddspotMap';
 import { LoadingSkeleton, EmptyState, ErrorBanner } from '../components/ui/StatusViews';
+import { CAMPUS_CONFIG, CAMPUS_SECTORS, getExplorePresets } from '../config/campus';
 
 const RADIUS_OPTIONS = [
   { label: '1 km (Walking)', value: 1000 },
@@ -38,6 +39,8 @@ const PRESET_CITIES = [
   { name: 'Sydney', lat: -33.8688, lng: 151.2093, country: 'Australia', flag: '🇦🇺' },
 ];
 
+const ALL_EXPLORE_PRESETS = getExplorePresets(PRESET_CITIES);
+
 /**
  * ExplorePage - Combined geospatial radar & regional feed explorer
  */
@@ -45,10 +48,10 @@ export function ExplorePage({ navigate }) {
   const { user } = useAuth();
   const { theme, setTheme } = useTheme();
 
-  // Location state
-  const [coords, setCoords] = useState({ lat: 12.9716, lng: 77.5946 }); // default center
+  // Location state (defaults to configured campus center if VITE_CAMPUS_* env is set)
+  const [coords, setCoords] = useState({ lat: CAMPUS_CONFIG.lat, lng: CAMPUS_CONFIG.lng });
   const [geoNotice, setGeoNotice] = useState('');
-  const [radius, setRadius] = useState(10000);
+  const [radius, setRadius] = useState(CAMPUS_CONFIG.defaultRadius);
 
   // Search & Filter system (+ Filters)
   const [searchQuery, setSearchQuery] = useState('');
@@ -66,7 +69,7 @@ export function ExplorePage({ navigate }) {
     if (filterTier !== 'all') count++;
     if (minScore > 0) count++;
     if (filterStatus !== 'all') count++;
-    if (radius !== 10000) count++;
+    if (radius !== CAMPUS_CONFIG.defaultRadius) count++;
     if (sortOption !== 'hot') count++;
     return count;
   }, [filterIntent, filterTier, minScore, filterStatus, radius, sortOption]);
@@ -76,16 +79,16 @@ export function ExplorePage({ navigate }) {
     setFilterTier('all');
     setMinScore(0);
     setFilterStatus('all');
-    setRadius(10000);
+    setRadius(CAMPUS_CONFIG.defaultRadius);
     setSortOption('hot');
     setSearchQuery('');
   };
 
-  // Detect city match in search query to offer instant radar teleport
+  // Detect campus sector or city match in search query to offer instant radar teleport
   const matchedCity = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q || q.length < 3) return null;
-    return PRESET_CITIES.find(
+    return ALL_EXPLORE_PRESETS.find(
       (c) => c.name.toLowerCase() === q || q.includes(c.name.toLowerCase()) || c.name.toLowerCase().includes(q)
     );
   }, [searchQuery]);
@@ -117,11 +120,12 @@ export function ExplorePage({ navigate }) {
         const cityParam = params.get('city') || params.get('q');
         if (cityParam) {
           setSearchQuery(cityParam);
-          const match = PRESET_CITIES.find(
+          const match = ALL_EXPLORE_PRESETS.find(
             (c) => c.name.toLowerCase() === cityParam.toLowerCase()
           );
           if (match) {
             setCoords({ lat: match.lat, lng: match.lng });
+            if (match.radius) setRadius(match.radius);
           }
         }
       }
@@ -167,8 +171,8 @@ export function ExplorePage({ navigate }) {
       setError('');
 
       try {
-        const activeLat = coords?.lat ?? 12.9716;
-        const activeLng = coords?.lng ?? 77.5946;
+        const activeLat = coords?.lat ?? CAMPUS_CONFIG.lat;
+        const activeLng = coords?.lng ?? CAMPUS_CONFIG.lng;
         const limitPerPage = 24;
         const res = await api.getNearby(activeLat, activeLng, radius, currentPage, limitPerPage);
         let fetchedPosts = res.posts || [];
@@ -715,6 +719,39 @@ export function ExplorePage({ navigate }) {
               </div>
             )}
 
+            {/* Campus Sector Quick-Jump Chips (when VITE_CAMPUS_* or VITE_CAMPUS_SECTORS configured) */}
+            {(CAMPUS_CONFIG.configured || CAMPUS_SECTORS.length > 0) && (
+              <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center' }}>
+                {CAMPUS_CONFIG.configured && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-small"
+                    style={{ fontSize: '11px', padding: '3px 8px' }}
+                    onClick={() => {
+                      setCoords({ lat: CAMPUS_CONFIG.lat, lng: CAMPUS_CONFIG.lng });
+                      setRadius(CAMPUS_CONFIG.defaultRadius);
+                    }}
+                  >
+                    🎓 {CAMPUS_CONFIG.name}
+                  </button>
+                )}
+                {CAMPUS_SECTORS.map((sector) => (
+                  <button
+                    key={sector.name}
+                    type="button"
+                    className="btn-secondary btn-small"
+                    style={{ fontSize: '11px', padding: '3px 8px' }}
+                    onClick={() => {
+                      setCoords({ lat: sector.lat, lng: sector.lng });
+                      if (sector.radius) setRadius(sector.radius);
+                    }}
+                  >
+                    {sector.flag || '📍'} {sector.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Active Filter Chips Ribbon */}
             {(activeFilterCount > 0 || searchQuery) && (
               <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center', paddingTop: '2px' }}>
@@ -742,10 +779,10 @@ export function ExplorePage({ navigate }) {
                     <button type="button" onClick={() => setFilterStatus('all')}>✕</button>
                   </span>
                 )}
-                {radius !== 10000 && (
+                {radius !== CAMPUS_CONFIG.defaultRadius && (
                   <span className="active-filter-pill">
                     Scope: {radius / 1000} km
-                    <button type="button" onClick={() => setRadius(10000)}>✕</button>
+                    <button type="button" onClick={() => setRadius(CAMPUS_CONFIG.defaultRadius)}>✕</button>
                   </span>
                 )}
                 {sortOption !== 'hot' && (
