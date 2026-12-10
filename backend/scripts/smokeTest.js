@@ -227,12 +227,27 @@ async function run() {
     });
     record('12. Vote value 5 returns 400', invVoteRes.status === 400);
 
+    // Create a second non-author user for voting and tier-up interactions (K6 forbids self-voting)
+    const voterUsername = `test_v_${runId}`;
+    const voterSignupRes = await fetch(`${BASE_URL}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: voterUsername,
+        email: `${voterUsername}@example.com`,
+        password: testPassword,
+      }),
+    });
+    const voterSignupData = await voterSignupRes.json();
+    const voterToken = voterSignupData.token;
+    if (voterSignupData.user?.id) createdUserIds.push(voterSignupData.user.id);
+
     // 13. Like twice returns changed: false
     const firstLikeRes = await fetch(`${BASE_URL}/api/posts/${testPostId}/vote`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${testUserToken}`,
+        Authorization: `Bearer ${voterToken}`,
       },
       body: JSON.stringify({ value: 1 }),
     });
@@ -242,7 +257,7 @@ async function run() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${testUserToken}`,
+        Authorization: `Bearer ${voterToken}`,
       },
       body: JSON.stringify({ value: 1 }),
     });
@@ -254,7 +269,7 @@ async function run() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${testUserToken}`,
+        Authorization: `Bearer ${voterToken}`,
       },
       body: JSON.stringify({ value: -1 }),
     });
@@ -305,12 +320,12 @@ async function run() {
     const tierPost = await tierPostRes.json();
     createdPostIds.push(tierPost._id);
 
-    // Post comment (+3 points) which crosses threshold of 2
+    // Post non-author comment (+3 points) which crosses threshold of 2
     const tierCommentRes = await fetch(`${BASE_URL}/api/posts/${tierPost._id}/comments`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${testUserToken}`,
+        Authorization: `Bearer ${voterToken}`,
       },
       body: JSON.stringify({ body: 'Points booster!' }),
     });
@@ -325,7 +340,7 @@ async function run() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${testUserToken}`,
+        Authorization: `Bearer ${voterToken}`,
       },
       body: JSON.stringify({ value: -1 }),
     });
@@ -422,20 +437,19 @@ async function run() {
     );
 
     // 18. Radius-probing leak check (PART A)
-    // Create a hideExact post where stored coordinates are at [77.59489, 12.97184]
-    // The fuzzed coordinates are [77.595, 12.97]
     // Snapped distance steps: 1000, 2000, 5000, 10000, 25000.
-    // Query with maxDistance=1000 from a query point:
-    // If query is within 1000m of fuzzed point, it appears.
+    // Query with maxDistance=1000 from returned fuzzed point -> MUST APPEAR.
+    const [fLng, fLat] = fuzzedPostData.location?.coordinates || [77.595, 12.97];
     const queryNearFuzzed = await fetch(
-      `${BASE_URL}/api/posts/nearby?lat=12.9705&lng=77.5950&maxDistance=1000`
+      `${BASE_URL}/api/posts/nearby?lat=${fLat}&lng=${fLng}&maxDistance=1000`
     );
     const nearFuzzedData = await queryNearFuzzed.json();
     const appearsInFuzzedRadius = nearFuzzedData.posts.some((p) => p._id === testFuzzedPostId);
 
-    // Query from point where fuzzed distance is > 1000m (e.g. lat=12.9600, ~1.1km away)
+    // Query from point ~1.28km south of fuzzed point (> 1000m) -> MUST BE EXCLUDED
+    const awayFLat = (fLat - 0.0115).toFixed(6);
     const queryAwayFuzzed = await fetch(
-      `${BASE_URL}/api/posts/nearby?lat=12.9600&lng=77.5950&maxDistance=1000`
+      `${BASE_URL}/api/posts/nearby?lat=${awayFLat}&lng=${fLng}&maxDistance=1000`
     );
     const awayFuzzedData = await queryAwayFuzzed.json();
     const excludedOutsideFuzzedRadius = !awayFuzzedData.posts.some((p) => p._id === testFuzzedPostId);
@@ -554,7 +568,7 @@ async function run() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${testUserToken}`,
+            Authorization: `Bearer ${voterToken}`,
           },
           body: JSON.stringify({ value: 1 }),
         })
@@ -576,7 +590,7 @@ async function run() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${testUserToken}`,
+            Authorization: `Bearer ${voterToken}`,
           },
           body: JSON.stringify({ value: -1 }),
         })

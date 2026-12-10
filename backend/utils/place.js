@@ -237,8 +237,13 @@ function toCityKey(city) {
     .toLowerCase();
 
   // Replace spaces and punctuation with single hyphens, strip leading/trailing hyphens
-  return normalized
+  const asciiKey = normalized
     .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (asciiKey) return asciiKey;
+
+  return normalized
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
 }
 

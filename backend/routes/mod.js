@@ -3,10 +3,11 @@
 
 const { Router } = require('express');
 const mongoose = require('mongoose');
-const { Report, Post, Comment, User, RefreshToken } = require('../models');
+const { Report, Post, Comment, User, RefreshToken, PostCommenter } = require('../models');
 const { requireAuth, requireRole, invalidateUserAuthCache } = require('../middleware/auth');
 const { logAudit } = require('../services/audit');
 const { recomputeUserTrust } = require('../services/trust');
+const meterService = require('../services/meter');
 const { withTransaction } = require('../utils/withTransaction');
 const {
   validateQuery,
@@ -178,20 +179,53 @@ router.post(
         if (action === 'remove_content') {
           let authorId = null;
 
-          // 1. Soft-delete target content
+          // 1. Soft-delete target content and reconcile author/post counters
           if (report.targetType === 'post') {
             const post = await Post.findById(report.targetId).session(session);
             if (post) {
               authorId = post.authorId;
-              post.removed = true;
-              await post.save({ session });
+              if (!post.removed) {
+                post.removed = true;
+                await post.save({ session });
+                if (post.authorId) {
+                  await User.updateOne(
+                    { _id: post.authorId, 'stats.posts': { $gt: 0 } },
+                    { $inc: { 'stats.posts': -1 } },
+                    { session }
+                  );
+                }
+              }
             }
           } else if (report.targetType === 'comment') {
             const comment = await Comment.findById(report.targetId).session(session);
             if (comment) {
               authorId = comment.authorId;
-              comment.removed = true;
-              await comment.save({ session });
+              if (!comment.removed) {
+                comment.removed = true;
+                await comment.save({ session });
+
+                if (!comment.shadowBannedAuthor) {
+                  const remainingCount = await Comment.countDocuments({
+                    postId: comment.postId,
+                    authorId: comment.authorId,
+                    removed: { $ne: true },
+                    shadowBannedAuthor: { $ne: true },
+                  }).session(session);
+
+                  const delta = { comments: -1, commenters: 0 };
+                  if (remainingCount === 0) {
+                    const deleted = await PostCommenter.findOneAndDelete({
+                      postId: comment.postId,
+                      userId: comment.authorId,
+                    }).session(session);
+                    if (deleted) {
+                      delta.commenters = -1;
+                    }
+                  }
+
+                  await meterService.applyDelta(comment.postId, delta, session);
+                }
+              }
             }
           }
 
@@ -290,6 +324,22 @@ router.post(
         }
 
         if (action === 'ban_reporter') {
+          const reporterUser = await User.findById(report.reporterId).select('role').session(session);
+          if (reporterUser) {
+            if (req.user.role === 'moderator' && ['admin', 'moderator'].includes(reporterUser.role)) {
+              const err = new Error('Moderators cannot ban administrators or other moderators');
+              err.statusCode = 403;
+              err.code = ErrorCodes.AUTH_FORBIDDEN;
+              throw err;
+            }
+            if (reporterUser.role === 'admin' && req.user.role !== 'admin') {
+              const err = new Error('Cannot ban administrator');
+              err.statusCode = 403;
+              err.code = ErrorCodes.AUTH_FORBIDDEN;
+              throw err;
+            }
+          }
+
           // 1. Ban reporter account, bump tokenVersion, revoke refresh tokens
           await User.updateOne(
             { _id: report.reporterId },
@@ -517,6 +567,57 @@ router.post(
         message: 'User unbanned successfully',
         userId: targetUser._id,
         banned: false,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/v1/mod/posts/:id/velocity - Manually freeze or unfreeze post velocity trap
+router.post(
+  '/posts/:id/velocity',
+  validateParams(modValidators.modIdParamSchema),
+  validateBody(modValidators.velocityFreezeSchema),
+  async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const { frozen, clearUnderReview = true, reason } = req.body;
+
+      const post = await Post.findOne({ _id: id, removed: { $ne: true } });
+      if (!post) {
+        return res.status(404).json(formatErrorResponse(ErrorCodes.NOT_FOUND, 'Post not found'));
+      }
+
+      const previousFrozen = Boolean(post.velocityFrozen);
+      post.velocityFrozen = Boolean(frozen);
+      if (!post.velocityFrozen && clearUnderReview) {
+        post.underReview = false;
+      }
+      await post.save();
+
+      if (!post.velocityFrozen) {
+        meterService.resetVelocityTracking(post._id);
+      }
+
+      await logAudit({
+        actorId: req.user.id,
+        action: post.velocityFrozen ? 'mod.post.velocity_freeze' : 'mod.post.velocity_unfreeze',
+        targetType: 'post',
+        targetId: post._id,
+        reason,
+        meta: {
+          previousFrozen,
+          velocityFrozen: post.velocityFrozen,
+          underReview: Boolean(post.underReview),
+        },
+      });
+
+      return res.json({
+        ok: true,
+        postId: post._id,
+        velocityFrozen: post.velocityFrozen,
+        underReview: Boolean(post.underReview),
       });
     } catch (err) {
       next(err);

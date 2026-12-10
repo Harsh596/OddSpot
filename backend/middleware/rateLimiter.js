@@ -75,6 +75,23 @@ function buildRateLimitKey(req, prefix = 'rl') {
 
 // In-memory fallback map when MongoDB is unavailable or disconnected
 const memoryStore = new Map();
+const MAX_MEMORY_STORE_ENTRIES = 2000;
+
+function incrementMemoryStore(key, now, resetAt) {
+  const memEntry = memoryStore.get(key);
+  if (memEntry && memEntry.resetAt > now) {
+    memEntry.hits++;
+    return { hits: memEntry.hits, docResetAt: memEntry.resetAt };
+  }
+  if (memoryStore.size >= MAX_MEMORY_STORE_ENTRIES && !memoryStore.has(key)) {
+    const oldestKey = memoryStore.keys().next().value;
+    if (oldestKey !== undefined) {
+      memoryStore.delete(oldestKey);
+    }
+  }
+  memoryStore.set(key, { hits: 1, resetAt });
+  return { hits: 1, docResetAt: resetAt };
+}
 
 function createRateLimiter(options = {}) {
   const {
@@ -91,10 +108,10 @@ function createRateLimiter(options = {}) {
 
     let effectiveMax = rawBaseMax;
     if (scaleByTrust && (req.user?.id || req.user?._id)) {
-      const trustScore =
+      const rawTrust =
         req.user.trustScore ??
-        (typeof req.user.trust === 'number' ? req.user.trust : req.user.trust?.score) ??
-        1.0;
+        (typeof req.user.trust === 'number' ? req.user.trust : req.user.trust?.score);
+      const trustScore = rawTrust === undefined || rawTrust === null || rawTrust === 0 ? 1.0 : Number(rawTrust);
 
       const trustMultiplier = Math.min(1.5, Math.max(0.5, trustScore));
       if (rawBaseMax < 5) {
@@ -144,29 +161,15 @@ function createRateLimiter(options = {}) {
         }
       } catch (err) {
         // Fallback to in-memory counter if MongoDB write fails
-        const memEntry = memoryStore.get(key);
-        if (memEntry && memEntry.resetAt > now) {
-          memEntry.hits++;
-          hits = memEntry.hits;
-          docResetAt = memEntry.resetAt;
-        } else {
-          memoryStore.set(key, { hits: 1, resetAt });
-          hits = 1;
-          docResetAt = resetAt;
-        }
+        const resMem = incrementMemoryStore(key, now, resetAt);
+        hits = resMem.hits;
+        docResetAt = resMem.docResetAt;
       }
     } else {
       // In-memory counter for disconnected states
-      const memEntry = memoryStore.get(key);
-      if (memEntry && memEntry.resetAt > now) {
-        memEntry.hits++;
-        hits = memEntry.hits;
-        docResetAt = memEntry.resetAt;
-      } else {
-        memoryStore.set(key, { hits: 1, resetAt });
-        hits = 1;
-        docResetAt = resetAt;
-      }
+      const resMem = incrementMemoryStore(key, now, resetAt);
+      hits = resMem.hits;
+      docResetAt = resMem.docResetAt;
     }
 
     const remaining = Math.max(0, effectiveMax - hits);

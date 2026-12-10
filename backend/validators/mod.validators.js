@@ -50,9 +50,23 @@ const modIdParamSchema = z
   })
   .strip();
 
+const velocityFreezeSchema = z
+  .object({
+    frozen: z.boolean({ required_error: 'frozen boolean is required' }),
+    clearUnderReview: z.boolean().optional().default(true),
+    reason: z
+      .string({ required_error: 'Reason is required', invalid_type_error: 'Reason must be a text string' })
+      .transform((val) => normalizeText(val))
+      .refine((val) => val.length >= 3 && val.length <= 500, {
+        message: 'Reason must be between 3 and 500 characters',
+      }),
+  })
+  .strip();
+
 module.exports = {
   modReportsQuerySchema,
   reportActionSchema,
   userBanSchema,
   modIdParamSchema,
+  velocityFreezeSchema,
 };

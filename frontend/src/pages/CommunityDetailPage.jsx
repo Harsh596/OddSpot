@@ -185,7 +185,7 @@ export function CommunityDetailPage({ slug, navigate }) {
             <button
               type="button"
               className="btn-primary btn-post-shortcut"
-              onClick={() => navigate('#/create')}
+              onClick={() => navigate(`#/create?community=${encodeURIComponent(community.slug)}`)}
             >
               + Post a Find
             </button>

@@ -105,8 +105,8 @@ const SCHEMAS = {
     required: ['targetType', 'targetId', 'reporterId', 'reason'],
     properties: {
       targetType: {
-        enum: ['post', 'comment'],
-        description: 'targetType must be post or comment',
+        enum: ['post', 'comment', 'user'],
+        description: 'targetType must be post, comment, or user',
       },
       targetId: {
         bsonType: ['objectId', 'string'],

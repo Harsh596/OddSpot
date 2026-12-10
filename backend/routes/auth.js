@@ -7,7 +7,20 @@ const { Router } = require('express');
 const bcrypt = require('bcrypt');
 const { authLimiter } = require('../config/rateLimits');
 const { mongoose } = require('../db');
-const { User, Post, Comment, RefreshToken, EmailToken } = require('../models');
+const {
+  User,
+  Post,
+  Comment,
+  Vote,
+  Reaction,
+  Visit,
+  Notification,
+  PostCommenter,
+  Membership,
+  Community,
+  RefreshToken,
+  EmailToken,
+} = require('../models');
 const { requireAuth, clearUserCache, invalidateUserAuthCache } = require('../middleware/auth');
 const {
   BCRYPT_ROUNDS,
@@ -583,6 +596,9 @@ router.get('/me', requireAuth, async (req, res, next) => {
         ageConfirmedAt: user.ageConfirmedAt,
         trust: user.trust,
         onboardingDone: Boolean(user.onboardingDone),
+        theme: user.theme || {},
+        profileLayout: user.profileLayout || {},
+        feedConfig: user.feedConfig || { mode: 'default' },
       },
     });
   } catch (err) {
@@ -610,29 +626,49 @@ router.delete('/me', requireAuth, validateBody(authValidators.deleteAccountSchem
       );
     }
 
+    async function runCleanupOps(session = null) {
+      const opts = session ? { session } : {};
+      // Reassign posts and comments to system tombstone ID (schema compliant, non-null ObjectId)
+      await Post.updateMany({ authorId: userId }, { $set: { authorId: TOMBSTONE_USER_ID } }, opts);
+      await Comment.updateMany({ authorId: userId }, { $set: { authorId: TOMBSTONE_USER_ID } }, opts);
+
+      // Decrement community member counts for memberships owned/held by the deleted user
+      const memberships = await Membership.find({ userId }, 'communityId', opts).lean();
+      if (memberships.length > 0) {
+        const communityIds = memberships.map((m) => m.communityId);
+        await Community.updateMany(
+          { _id: { $in: communityIds }, memberCount: { $gt: 0 } },
+          { $inc: { memberCount: -1 } },
+          opts
+        );
+      }
+
+      // Delete user-linked personal data across auxiliary collections
+      await Membership.deleteMany({ userId }, opts);
+      await Vote.deleteMany({ userId }, opts);
+      await Reaction.deleteMany({ userId }, opts);
+      await Visit.deleteMany({ userId }, opts);
+      await Notification.deleteMany({ $or: [{ userId }, { actorId: userId }] }, opts);
+      await PostCommenter.deleteMany({ userId }, opts);
+
+      // Revoke and delete all refresh tokens and email tokens for user
+      await RefreshToken.deleteMany({ userId }, opts);
+      await EmailToken.deleteMany({ userId }, opts);
+
+      // Delete user document
+      await User.findByIdAndDelete(userId, opts);
+    }
+
     // Execute deletion within a Mongoose transaction
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
-        // Reassign posts and comments to system tombstone ID (schema compliant, non-null ObjectId)
-        await Post.updateMany({ authorId: userId }, { $set: { authorId: TOMBSTONE_USER_ID } }, { session });
-        await Comment.updateMany({ authorId: userId }, { $set: { authorId: TOMBSTONE_USER_ID } }, { session });
-
-        // Revoke and delete all refresh tokens and email tokens for user
-        await RefreshToken.deleteMany({ userId }, { session });
-        await EmailToken.deleteMany({ userId }, { session });
-
-        // Delete user document
-        await User.findByIdAndDelete(userId, { session });
+        await runCleanupOps(session);
       });
     } catch (txErr) {
       // Standalone MongoDB fallback if transactions not supported by deployment
       if (txErr.message && (txErr.message.includes('replica set') || txErr.message.includes('Transaction numbers'))) {
-        await Post.updateMany({ authorId: userId }, { $set: { authorId: TOMBSTONE_USER_ID } });
-        await Comment.updateMany({ authorId: userId }, { $set: { authorId: TOMBSTONE_USER_ID } });
-        await RefreshToken.deleteMany({ userId });
-        await EmailToken.deleteMany({ userId });
-        await User.findByIdAndDelete(userId);
+        await runCleanupOps(null);
       } else {
         throw txErr;
       }

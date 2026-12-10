@@ -70,24 +70,27 @@ router.delete(
         comment.removed = true;
         await comment.save({ session });
 
-        const remainingCount = await Comment.countDocuments({
-          postId: comment.postId,
-          authorId: comment.authorId,
-          removed: { $ne: true },
-        }).session(session);
-
-        const delta = { comments: -1, commenters: 0 };
-        if (remainingCount === 0) {
-          const deleted = await PostCommenter.findOneAndDelete({
+        if (!comment.shadowBannedAuthor) {
+          const remainingCount = await Comment.countDocuments({
             postId: comment.postId,
-            userId: comment.authorId,
+            authorId: comment.authorId,
+            removed: { $ne: true },
+            shadowBannedAuthor: { $ne: true },
           }).session(session);
-          if (deleted) {
-            delta.commenters = -1;
-          }
-        }
 
-        await meterService.applyDelta(comment.postId, delta, session);
+          const delta = { comments: -1, commenters: 0 };
+          if (remainingCount === 0) {
+            const deleted = await PostCommenter.findOneAndDelete({
+              postId: comment.postId,
+              userId: comment.authorId,
+            }).session(session);
+            if (deleted) {
+              delta.commenters = -1;
+            }
+          }
+
+          await meterService.applyDelta(comment.postId, delta, session);
+        }
 
         if (!isAuthor && isStaff) {
           await logAudit({

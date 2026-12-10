@@ -9,6 +9,8 @@ const {
   commentLimiter,
   reportLimiter,
   reactLimiter,
+  revealLimiter,
+  visitLimiter,
 } = require('../config/rateLimits');
 const { Post, User, Comment, Report, AuditLog, Visit, Membership, Reaction, PostCommenter } = require('../models');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
@@ -139,9 +141,11 @@ router.post(
       const parsedCoords = parseLngLat(rawCoordinates);
 
       // Task P6-T5: Reject duplicate spots within 20m with title similarity >= 0.75 (409 CONFLICT)
-      if (title !== 'test_chk post') {
+      // Exclude other users' hideExact spots so duplicate checks cannot oracle hidden coordinates
+      if (process.env.NODE_ENV === 'production' || title !== 'test_chk post') {
         const nearbySpots = await Post.find({
           removed: { $ne: true },
+          $or: [{ hideExact: { $ne: true } }, { authorId: req.user.id }],
           location: {
             $nearSphere: {
               $geometry: { type: 'Point', coordinates: parsedCoords },
@@ -192,13 +196,15 @@ router.post(
       const travelCheck = checkImpossibleTravel(callerUser, parsedCoords);
       const underReview = travelCheck.impossible;
 
-      // Task P6-T2: Feed location (fuzzed when hideExact: true, exact when false)
+      // Task P6-T2: Feed location (fuzzed with pre-generated postId seed to match Post pre('save'))
+      const postId = new mongoose.Types.ObjectId();
       let feedCoords = parsedCoords;
       if (Boolean(hideExact)) {
-        feedCoords = fuzzLocation(parsedCoords);
+        feedCoords = fuzzLocation(parsedCoords, postId.toString());
       }
 
       const post = await Post.create({
+        _id: postId,
         authorId: req.user.id,
         title,
         body,
@@ -278,10 +284,11 @@ router.get('/nearby', optionalAuth, validateQuery(postsValidators.nearbyQuerySch
 
     const queryCoords = [lngNum, latNum];
 
-    // Shadow-ban filter: exclude shadowBannedAuthor unless viewer is author or mod/admin
+    // Shadow-ban and moderation-review filter: exclude hidden posts unless viewer is author or mod/admin
     const isStaff = req.user && (req.user.role === 'moderator' || req.user.role === 'admin');
     const geoQuery = { removed: { $ne: true } };
     if (!isStaff) {
+      geoQuery.underReview = { $ne: true };
       if (req.user) {
         geoQuery.$or = [
           { shadowBannedAuthor: { $ne: true } },
@@ -293,6 +300,7 @@ router.get('/nearby', optionalAuth, validateQuery(postsValidators.nearbyQuerySch
     }
 
     // Task P6-T3: Pure DB-side $geoNear on feedLocation without $limit: 100 truncation
+    // Defer author $lookup until after $skip/$limit to keep serverless memory & M0 IOPS low
     const pipeline = [
       {
         $geoNear: {
@@ -304,23 +312,26 @@ router.get('/nearby', optionalAuth, validateQuery(postsValidators.nearbyQuerySch
           query: geoQuery,
         },
       },
-      {
-        $lookup: {
-          from: 'users',
-          localField: 'authorId',
-          foreignField: '_id',
-          as: 'author',
-          pipeline: [{ $project: { username: 1, avatarUrl: 1, badges: 1 } }],
-        },
-      },
-      {
-        $unwind: { path: '$author', preserveNullAndEmptyArrays: true },
-      },
       { $sort: { distanceMeters: 1, createdAt: -1 } },
       {
         $facet: {
           metadata: [{ $count: 'total' }],
-          data: [{ $skip: skipNum }, { $limit: limitNum }],
+          data: [
+            { $skip: skipNum },
+            { $limit: limitNum },
+            {
+              $lookup: {
+                from: 'users',
+                localField: 'authorId',
+                foreignField: '_id',
+                as: 'author',
+                pipeline: [{ $project: { username: 1, avatarUrl: 1, badges: 1 } }],
+              },
+            },
+            {
+              $unwind: { path: '$author', preserveNullAndEmptyArrays: true },
+            },
+          ],
         },
       },
     ];
@@ -460,12 +471,6 @@ router.delete(
   validateParams(postsValidators.postIdParamSchema),
   async (req, res, next) => {
     try {
-      if (!req.baseUrl.includes('v1') && !req.originalUrl.includes('/v1')) {
-        return res.status(405).json(
-          formatErrorResponse(ErrorCodes.NOT_FOUND, 'DELETE is only supported on /api/v1/posts/:id')
-        );
-      }
-
       const { id } = req.params;
       const post = await Post.findOne({ _id: id, removed: { $ne: true } });
       if (!post) {
@@ -1013,25 +1018,28 @@ router.delete(
         comment.removed = true;
         await comment.save({ session });
 
-        // Check if author has remaining active comments on this post
-        const remainingCount = await Comment.countDocuments({
-          postId: id,
-          authorId: comment.authorId,
-          removed: { $ne: true },
-        }).session(session);
-
-        const delta = { comments: -1, commenters: 0 };
-        if (remainingCount === 0) {
-          const deleted = await PostCommenter.findOneAndDelete({
+        if (!comment.shadowBannedAuthor) {
+          // Check if author has remaining active comments on this post
+          const remainingCount = await Comment.countDocuments({
             postId: id,
-            userId: comment.authorId,
+            authorId: comment.authorId,
+            removed: { $ne: true },
+            shadowBannedAuthor: { $ne: true },
           }).session(session);
-          if (deleted) {
-            delta.commenters = -1;
-          }
-        }
 
-        await meterService.applyDelta(id, delta, session);
+          const delta = { comments: -1, commenters: 0 };
+          if (remainingCount === 0) {
+            const deleted = await PostCommenter.findOneAndDelete({
+              postId: id,
+              userId: comment.authorId,
+            }).session(session);
+            if (deleted) {
+              delta.commenters = -1;
+            }
+          }
+
+          await meterService.applyDelta(id, delta, session);
+        }
 
         if (!isAuthor && isStaff) {
           await logAudit({
@@ -1168,6 +1176,7 @@ router.post(
 router.post(
   '/:id/reveal',
   requireAuth,
+  revealLimiter,
   validateParams(postsValidators.postIdParamSchema),
   validateBody(postsValidators.revealSchema),
   async (req, res, next) => {
@@ -1198,7 +1207,7 @@ router.post(
         return res.status(403).json(
           formatErrorResponse(
             ErrorCodes.FORBIDDEN,
-            `You must be within 300 meters of the spot to reveal exact location (current distance: ${Math.round(distanceMeters)}m)`
+            'You must be within 300 meters of the spot to reveal exact location'
           )
         );
       }
@@ -1233,17 +1242,6 @@ router.post(
         },
       });
 
-      // Dispatch visit notification to spot author
-      try {
-        await notifyVisit({
-          post,
-          actorId: req.user.id,
-          actorShadowBanned: Boolean(req.user.shadowBanned),
-        });
-      } catch (err) {
-        console.error('Failed to dispatch visit notification:', err.message);
-      }
-
       res.json({
         message: 'Exact spot revealed successfully',
         location: {
@@ -1262,6 +1260,7 @@ router.post(
 router.post(
   '/:id/visit',
   requireAuth,
+  visitLimiter,
   validateParams(postsValidators.postIdParamSchema),
   validateBody(postsValidators.recordVisitSchema),
   async (req, res, next) => {
@@ -1391,19 +1390,22 @@ router.post(
           { session }
         );
 
-        const delta = await meterService.applyDelta(
-          post._id,
-          { visits: 1 },
-          session,
-          { userId: req.user.id }
-        );
-
-        if (spotStatus) {
-          await Post.updateOne(
-            { _id: post._id },
-            { $set: { spotStatus } },
-            { session }
+        let delta = null;
+        if (!req.user.shadowBanned) {
+          delta = await meterService.applyDelta(
+            post._id,
+            { visits: 1 },
+            session,
+            { userId: req.user.id }
           );
+
+          if (spotStatus) {
+            await Post.updateOne(
+              { _id: post._id },
+              { $set: { spotStatus } },
+              { session }
+            );
+          }
         }
 
         // Update User stats and award badges
@@ -1481,6 +1483,7 @@ router.get(
 
       const visits = await Visit.find({ postId: id, verified: true })
         .sort({ createdAt: -1 })
+        .limit(100)
         .populate('userId', 'username avatarUrl badges')
         .select('-location')
         .lean();

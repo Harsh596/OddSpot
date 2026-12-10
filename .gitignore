@@ -25,18 +25,3 @@ npm-debug.log*
 # Database backups
 backups/
 backend/backups/
-
-# All markdown files except README.md
-*.md
-!README.md
-**/!README.md
-
-# Entire docs folder
-docs/
-
-# Test suite
-backend/test/
-
-# Scripts that are dev/ops only
-backend/scripts/loadTest.js
-backend/scripts/redteam*.js

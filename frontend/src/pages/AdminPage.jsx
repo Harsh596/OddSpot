@@ -45,6 +45,17 @@ export function AdminPage({ navigate }) {
   const [auditLogs, setAuditLogs] = useState([]);
   const [loadingAuditLogs, setLoadingAuditLogs] = useState(false);
 
+  // Users & Roles Management State (Admin only)
+  const [usersList, setUsersList] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [roleDrafts, setRoleDrafts] = useState({});
+  const [userActionMsg, setUserActionMsg] = useState('');
+
+  // Manual Velocity Override State
+  const [velocityPostId, setVelocityPostId] = useState('');
+  const [velocityReason, setVelocityReason] = useState('');
+
   // Moderation Reports Pagination (20 per page)
   const [reportPage, setReportPage] = useState(1);
   const REPORTS_PER_PAGE = 20;
@@ -129,13 +140,34 @@ export function AdminPage({ navigate }) {
     }
   }, [isAdmin]);
 
+  // Load Users (Admin only)
+  const loadUsers = useCallback(async (searchTerm = '') => {
+    if (!isAdmin) return;
+    setLoadingUsers(true);
+    try {
+      const data = await api.getAdminUsers({ q: searchTerm.trim(), limit: 30 });
+      const fetched = data.users || [];
+      setUsersList(fetched);
+      const nextDrafts = {};
+      for (const u of fetched) {
+        nextDrafts[u._id] = u.role || 'member';
+      }
+      setRoleDrafts(nextDrafts);
+    } catch (err) {
+      setUserActionMsg(`Error loading users: ${err.message}`);
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, [isAdmin]);
+
   // Tab switching effect
   useEffect(() => {
     if (activeTab === 'analytics' && isAdmin) loadAnalytics();
     if (activeTab === 'moderation') loadReports();
     if (activeTab === 'meter' && isAdmin) loadMeterConfig();
     if (activeTab === 'audit' && isAdmin) loadAuditLogs();
-  }, [activeTab, isAdmin, loadAnalytics, loadReports, loadMeterConfig, loadAuditLogs]);
+    if (activeTab === 'users' && isAdmin) loadUsers(userSearch);
+  }, [activeTab, isAdmin, loadAnalytics, loadReports, loadMeterConfig, loadAuditLogs, loadUsers, userSearch]);
 
   // Initial load
   useEffect(() => {
@@ -147,7 +179,7 @@ export function AdminPage({ navigate }) {
     }
   }, [isAdmin, isStaff, loadAnalytics, loadReports]);
 
-  // Action a moderation report (one-click triage)
+  // Action a moderation report (dismiss | remove_content | ban_reporter)
   const handleActionReport = async (reportId, action, reason) => {
     setReportActionMsg('');
     try {
@@ -156,6 +188,37 @@ export function AdminPage({ navigate }) {
       loadReports();
     } catch (err) {
       setReportActionMsg(`Error: ${err.message}`);
+    }
+  };
+
+  // Freeze or unfreeze velocity trap on a post
+  const handleVelocityToggle = async (postId, frozen, defaultReason) => {
+    const cleanId = String(postId || '').trim();
+    if (!cleanId) {
+      setReportActionMsg('Error: Post ID is required for velocity override.');
+      return;
+    }
+    const reason = (defaultReason || '').trim() || window.prompt(
+      frozen ? 'Reason for freezing post velocity:' : 'Reason for unfreezing post velocity:',
+      frozen ? 'Suspicious vote surge detected' : 'Reviewed and cleared by staff'
+    );
+    if (!reason || reason.trim().length < 3) return;
+
+    setReportActionMsg('');
+    try {
+      const res = await api.setPostVelocity(cleanId, {
+        frozen,
+        clearUnderReview: !frozen,
+        reason: reason.trim(),
+      });
+      setReportActionMsg(
+        `Post ${cleanId.slice(-6)} velocity ${res?.velocityFrozen ? 'frozen' : 'unfrozen'}${!res?.underReview ? ' & cleared from review' : ''}.`
+      );
+      setVelocityPostId('');
+      setVelocityReason('');
+      loadReports();
+    } catch (err) {
+      setReportActionMsg(`Error updating post velocity: ${err.message}`);
     }
   };
 
@@ -171,8 +234,46 @@ export function AdminPage({ navigate }) {
       await api.banUser(targetUserId, { reason, shadow });
       setReportActionMsg(`User ${shadow ? 'shadow-banned' : 'banned'} successfully.`);
       loadReports();
+      if (activeTab === 'users') loadUsers(userSearch);
     } catch (err) {
       setReportActionMsg(`Error banning user: ${err.message}`);
+    }
+  };
+
+  const handleUnbanUser = async (targetUserId, shadow = false) => {
+    const reason = window.prompt(
+      shadow ? 'Reason for clearing shadow-ban:' : 'Reason for unbanning account:',
+      'Reviewed and reinstated by admin'
+    );
+    if (!reason || reason.trim().length < 3) return;
+
+    setUserActionMsg('');
+    try {
+      await api.unbanUser(targetUserId, { reason: reason.trim(), shadow });
+      setUserActionMsg(`User ${shadow ? 'shadow-ban cleared' : 'unbanned'} successfully.`);
+      loadUsers(userSearch);
+    } catch (err) {
+      setUserActionMsg(`Error unbanning user: ${err.message}`);
+    }
+  };
+
+  const handleUpdateUserRole = async (targetUser) => {
+    const newRole = roleDrafts[targetUser._id] || targetUser.role;
+    if (newRole === targetUser.role) return;
+
+    const reason = window.prompt(
+      `Reason for changing @${targetUser.username} role from ${targetUser.role} to ${newRole}:`,
+      'Campus moderation team update'
+    );
+    if (!reason) return;
+
+    setUserActionMsg('');
+    try {
+      await api.updateUserRole(targetUser._id, { role: newRole, reason });
+      setUserActionMsg(`Updated @${targetUser.username} role to ${newRole}.`);
+      loadUsers(userSearch);
+    } catch (err) {
+      setUserActionMsg(`Error updating role: ${err.message}`);
     }
   };
 
@@ -275,6 +376,15 @@ export function AdminPage({ navigate }) {
             onClick={() => setActiveTab('audit')}
           >
             📜 Audit Log Trail
+          </button>
+        )}
+        {isAdmin && (
+          <button
+            type="button"
+            className={`btn-tab ${activeTab === 'users' ? 'active' : ''}`}
+            onClick={() => setActiveTab('users')}
+          >
+            👥 Users & Roles
           </button>
         )}
       </div>
@@ -439,6 +549,48 @@ export function AdminPage({ navigate }) {
             </div>
           )}
 
+          {/* Manual Velocity Freeze / Unfreeze Control */}
+          <div className="card" style={{ marginBottom: '1.25rem', padding: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div>
+                <strong>⚡ Post Velocity Override</strong>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  Manually freeze or thaw velocity-trapped spots without waiting for a report.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  placeholder="24-char Post ID"
+                  value={velocityPostId}
+                  onChange={(e) => setVelocityPostId(e.target.value)}
+                  style={{ padding: '0.4rem 0.65rem', minWidth: '210px' }}
+                />
+                <input
+                  type="text"
+                  placeholder="Staff reason (min 3 chars)"
+                  value={velocityReason}
+                  onChange={(e) => setVelocityReason(e.target.value)}
+                  style={{ padding: '0.4rem 0.65rem', minWidth: '180px' }}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary btn-small"
+                  onClick={() => handleVelocityToggle(velocityPostId, true, velocityReason)}
+                >
+                  ❄️ Freeze
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary btn-small"
+                  onClick={() => handleVelocityToggle(velocityPostId, false, velocityReason)}
+                >
+                  🔥 Unfreeze & Clear
+                </button>
+              </div>
+            </div>
+          </div>
+
           {loadingReports && <p>Loading queue items...</p>}
 
           {!loadingReports && reports.length === 0 && (
@@ -481,7 +633,7 @@ export function AdminPage({ navigate }) {
                     {target.body && <p><strong>Content Snippet:</strong> {target.body.slice(0, 150)}...</p>}
                   </div>
 
-                  {/* One-click Action Buttons matching backend contract 2.10 */}
+                  {/* One-click Action Buttons aligned with /api/v1/mod */}
                   <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
                     <button
                       type="button"
@@ -490,29 +642,47 @@ export function AdminPage({ navigate }) {
                     >
                       ✓ Dismiss Report
                     </button>
-                    {r.targetType === 'comment' ? (
-                      <button
-                        type="button"
-                        className="btn-danger btn-small"
-                        onClick={() => handleActionReport(r.id || r._id, 'remove_comment', 'Comment removed for guidelines violation')}
-                      >
-                        🗑️ Remove Comment
-                      </button>
-                    ) : (
+                    <button
+                      type="button"
+                      className="btn-danger btn-small"
+                      onClick={() =>
+                        handleActionReport(
+                          r.id || r._id,
+                          'remove_content',
+                          `${r.targetType || 'Content'} removed for guidelines violation`
+                        )
+                      }
+                    >
+                      🗑️ Remove Content
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-small"
+                      onClick={() =>
+                        handleActionReport(r.id || r._id, 'ban_reporter', 'Abusive or bad-faith reporting')
+                      }
+                    >
+                      🚫 Ban Reporter
+                    </button>
+                    {r.targetType === 'post' && target._id && (
                       <>
                         <button
                           type="button"
-                          className="btn-danger btn-small"
-                          onClick={() => handleActionReport(r.id || r._id, 'hide_post', 'Post hidden for guidelines violation')}
+                          className="btn-secondary btn-small"
+                          onClick={() =>
+                            handleVelocityToggle(target._id, true, 'Velocity frozen during report triage')
+                          }
                         >
-                          👁️ Hide Post
+                          ❄️ Freeze Velocity
                         </button>
                         <button
                           type="button"
                           className="btn-secondary btn-small"
-                          onClick={() => handleActionReport(r.id || r._id, 'fuzz_location', 'Coordinates fuzzed for safety/privacy')}
+                          onClick={() =>
+                            handleVelocityToggle(target._id, false, 'Velocity unfrozen after staff review')
+                          }
                         >
-                          🔒 Fuzz Location
+                          🔥 Unfreeze Velocity
                         </button>
                       </>
                     )}
@@ -802,6 +972,154 @@ export function AdminPage({ navigate }) {
                   </button>
                 </div>
               )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: Users & Roles (Admin only) */}
+      {activeTab === 'users' && isAdmin && (
+        <div className="admin-tab-content">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <h2>👥 Users &amp; Moderation Roles</h2>
+              <p style={{ color: 'var(--text-secondary)', margin: '0.25rem 0 0' }}>
+                Promote campus moderators, search accounts, or manage bans/shadow-bans.
+              </p>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                loadUsers(userSearch);
+              }}
+              style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}
+            >
+              <input
+                type="text"
+                placeholder="Search username or email..."
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                style={{ padding: '0.45rem 0.75rem', minWidth: '220px' }}
+              />
+              <button type="submit" className="btn-primary btn-small">
+                Search
+              </button>
+            </form>
+          </div>
+
+          {userActionMsg && (
+            <div className="alert-info" style={{ marginBottom: '1rem' }}>
+              {userActionMsg}
+            </div>
+          )}
+
+          {loadingUsers && <p>Loading user accounts...</p>}
+
+          {!loadingUsers && usersList.length === 0 && (
+            <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
+              <p style={{ color: 'var(--text-secondary)' }}>No user accounts matched that search.</p>
+            </div>
+          )}
+
+          {usersList.length > 0 && (
+            <div className="card" style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--border-color)' }}>
+                    <th style={{ padding: '0.75rem 0.5rem' }}>User</th>
+                    <th style={{ padding: '0.75rem 0.5rem' }}>Status</th>
+                    <th style={{ padding: '0.75rem 0.5rem' }}>Role</th>
+                    <th style={{ padding: '0.75rem 0.5rem' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {usersList.map((u) => {
+                    const isSelf = String(u._id) === String(user.id || user._id);
+                    const draftRole = roleDrafts[u._id] || u.role || 'member';
+                    return (
+                      <tr key={u._id} style={{ borderBottom: '1px solid var(--border-subtle)', fontSize: '0.9rem' }}>
+                        <td style={{ padding: '0.6rem 0.5rem' }}>
+                          <strong>@{u.username}</strong>
+                          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{u.email}</div>
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem' }}>
+                          {u.banned ? (
+                            <span className="badge-danger">BANNED</span>
+                          ) : u.shadowBanned ? (
+                            <span className="badge-warning">SHADOW-BANNED</span>
+                          ) : (
+                            <span className="badge-success">ACTIVE</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem' }}>
+                          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <select
+                              value={draftRole}
+                              disabled={isSelf}
+                              onChange={(e) =>
+                                setRoleDrafts((prev) => ({ ...prev, [u._id]: e.target.value }))
+                              }
+                              aria-label={`Role for ${u.username}`}
+                            >
+                              <option value="member">member</option>
+                              <option value="moderator">moderator</option>
+                              <option value="admin">admin</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-small"
+                              disabled={isSelf || draftRole === u.role}
+                              onClick={() => handleUpdateUserRole(u)}
+                            >
+                              Save Role
+                            </button>
+                          </div>
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem' }}>
+                          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            {!u.banned && !isSelf && (
+                              <button
+                                type="button"
+                                className="btn-danger-outline btn-small"
+                                onClick={() => handleBanUser(u._id, false)}
+                              >
+                                Ban
+                              </button>
+                            )}
+                            {u.banned && (
+                              <button
+                                type="button"
+                                className="btn-secondary btn-small"
+                                onClick={() => handleUnbanUser(u._id, false)}
+                              >
+                                Unban
+                              </button>
+                            )}
+                            {!u.shadowBanned && !isSelf && (
+                              <button
+                                type="button"
+                                className="btn-secondary btn-small"
+                                onClick={() => handleBanUser(u._id, true)}
+                              >
+                                Shadow-Ban
+                              </button>
+                            )}
+                            {u.shadowBanned && (
+                              <button
+                                type="button"
+                                className="btn-secondary btn-small"
+                                onClick={() => handleUnbanUser(u._id, true)}
+                              >
+                                Clear Shadow
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

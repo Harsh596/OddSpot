@@ -43,6 +43,35 @@ function createClusterIcon(count) {
   });
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeImageUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = new URL(raw, 'https://placeholder.invalid');
+    if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
+      return null;
+    }
+    if (parsed.protocol === 'https:') return raw;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Creates custom SVG divIcon for public spot pins
  * Crisp custom SVG pin in #FF6F00 with #FFFFFF inner core and #FFB300 active ring when selected
@@ -50,8 +79,9 @@ function createClusterIcon(count) {
 function createSpotPinIcon(post, isSelected = false) {
   const pinWidth = isSelected ? 38 : 32;
   const pinHeight = isSelected ? 46 : 40;
-  const label = post?.title ? (post.title.length > 18 ? post.title.slice(0, 16) + '...' : post.title) : '';
-  const refNum = post?._id ? `#${String(post._id).slice(-3)}` : '';
+  const rawLabel = post?.title ? (post.title.length > 18 ? post.title.slice(0, 16) + '...' : post.title) : '';
+  const label = escapeHtml(rawLabel);
+  const refNum = post?._id ? escapeHtml(`#${String(post._id).slice(-3)}`) : '';
 
   const svg = `
     <div style="display: flex; flex-direction: column; align-items: center; cursor: pointer; user-select: none;">
@@ -78,12 +108,14 @@ function createSpotPinIcon(post, isSelected = false) {
  * Builds HTML string for popup cards
  */
 function buildPopupContent(post, isHidden = false) {
-  const hasImage = post.images && post.images.length > 0;
-  const title = post.title || 'Untitled Spot';
-  const city = post.place?.city || '';
-  const country = post.place?.country || '';
-  const score = post.meter?.score ?? 0;
-  const tier = (post.tier || 'city').toUpperCase();
+  const firstImgRaw = post?.images?.[0]?.url || (typeof post?.images?.[0] === 'string' ? post.images[0] : null);
+  const safeImg = safeImageUrl(firstImgRaw);
+  const title = escapeHtml(post?.title || 'Untitled Spot');
+  const city = escapeHtml(post?.place?.city || '');
+  const country = escapeHtml(post?.place?.country || '');
+  const score = escapeHtml(post?.meter?.score ?? 0);
+  const tier = escapeHtml((post?.tier || 'city').toUpperCase());
+  const postIdSafe = escapeHtml(encodeURIComponent(post?._id || ''));
 
   return `
     <div class="map-popup-card" style="
@@ -95,8 +127,8 @@ function buildPopupContent(post, isHidden = false) {
       padding: 6px;
     ">
       ${
-        hasImage
-          ? `<img src="${post.images[0].url}" alt="${title}" style="
+        safeImg
+          ? `<img src="${escapeHtml(safeImg)}" alt="${title}" style="
               width: 100%;
               height: 110px;
               object-fit: cover;
@@ -137,7 +169,7 @@ function buildPopupContent(post, isHidden = false) {
       <div style="font-size: 11px; color: var(--text-secondary, #524C46); margin-bottom: 8px;">
         📍 ${city ? `${city}, ` : ''}${country} · <strong>Score: ${score}</strong>
       </div>
-      <a href="#/post/${post._id}" style="
+      <a href="#/post/${postIdSafe}" style="
         display: inline-block;
         font-size: 12px;
         font-weight: 700;
@@ -159,6 +191,7 @@ export function OddspotMap({
   zoom = 13,
   selectedPostId = null,
   onSelectPost = () => {},
+  onMapClick = null,
   clusterRadiusPx = 50,
   style = {},
   className = '',
@@ -166,7 +199,12 @@ export function OddspotMap({
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const layerGroupRef = useRef(null);
+  const onMapClickRef = useRef(onMapClick);
   const [currentZoom, setCurrentZoom] = useState(zoom);
+
+  useEffect(() => {
+    onMapClickRef.current = onMapClick;
+  }, [onMapClick]);
 
   // Initialize Leaflet map instance on mount
   useEffect(() => {
@@ -199,6 +237,12 @@ export function OddspotMap({
 
       map.on('zoomend', () => {
         setCurrentZoom(map.getZoom());
+      });
+
+      map.on('click', (e) => {
+        if (onMapClickRef.current && e?.latlng) {
+          onMapClickRef.current(e.latlng);
+        }
       });
 
       mapInstanceRef.current = map;

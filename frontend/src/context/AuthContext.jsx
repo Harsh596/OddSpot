@@ -43,6 +43,9 @@ export function AuthProvider({ children }) {
           if (res?.user) {
             setUser(res.user);
             localStorage.setItem('oddspot_user', JSON.stringify(res.user));
+            if (res.user.theme) {
+              window.dispatchEvent(new CustomEvent('oddspot-sync-theme', { detail: res.user.theme }));
+            }
           }
         } catch {
           // apiRequest handles 401 and refresh automatically
@@ -58,6 +61,9 @@ export function AuthProvider({ children }) {
     setTokens({ token: newToken, refreshToken: refreshTokenToSet, user: newUser });
     setToken(newToken);
     setUser(newUser);
+    if (newUser?.theme) {
+      window.dispatchEvent(new CustomEvent('oddspot-sync-theme', { detail: newUser.theme }));
+    }
   };
 
   const updateUser = (patch) => {

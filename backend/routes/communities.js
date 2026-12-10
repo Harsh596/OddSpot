@@ -3,6 +3,7 @@
 
 const { Router } = require('express');
 const mongoose = require('mongoose');
+const { createPostLimiter } = require('../config/rateLimits');
 const { Community, Membership, Post } = require('../models');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { withTransaction } = require('../utils/withTransaction');
@@ -27,6 +28,7 @@ function escapeRegex(str) {
 router.post(
   '/',
   requireAuth,
+  createPostLimiter,
   validateBody(communitiesValidators.createCommunitySchema),
   async (req, res, next) => {
     try {
@@ -415,10 +417,11 @@ router.get(
         removed: { $ne: true },
       };
 
-      // Shadow-ban filter
+      // Shadow-ban and moderation-review filter
       const isStaff =
         req.user && (req.user.role === 'moderator' || req.user.role === 'admin');
       if (!isStaff) {
+        filter.underReview = { $ne: true };
         if (req.user) {
           filter.$or = [
             { shadowBannedAuthor: { $ne: true } },
@@ -429,25 +432,70 @@ router.get(
         }
       }
 
-      // Cursor filtering
-      if (cursor) {
-        try {
-          const decodedId = /^[0-9a-fA-F]{24}$/.test(cursor)
-            ? cursor
-            : JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')).id;
-          if (decodedId && mongoose.Types.ObjectId.isValid(decodedId)) {
-            filter._id = { $lt: new mongoose.Types.ObjectId(decodedId) };
-          }
-        } catch {
-          // Ignore invalid cursor
-        }
-      }
-
       let sortObj = { hotScore: -1, _id: -1 };
       if (sort === 'new') {
         sortObj = { createdAt: -1, _id: -1 };
       } else if (sort === 'top') {
         sortObj = { 'meter.score': -1, _id: -1 };
+      }
+
+      // Composite cursor filtering matching sort field
+      if (cursor) {
+        try {
+          let cursorOr = null;
+          if (/^[0-9a-fA-F]{24}$/.test(cursor) && mongoose.Types.ObjectId.isValid(cursor)) {
+            const pivot = await Post.findById(cursor).select('createdAt meter hotScore').lean();
+            if (pivot) {
+              if (sort === 'top') {
+                const v = pivot.meter?.score ?? 0;
+                cursorOr = [
+                  { 'meter.score': { $lt: v } },
+                  { 'meter.score': v, _id: { $lt: pivot._id } },
+                ];
+              } else if (sort === 'new') {
+                const v = pivot.createdAt;
+                cursorOr = [
+                  { createdAt: { $lt: new Date(v) } },
+                  { createdAt: new Date(v), _id: { $lt: pivot._id } },
+                ];
+              } else {
+                const v = pivot.hotScore ?? 0;
+                cursorOr = [
+                  { hotScore: { $lt: v } },
+                  { hotScore: v, _id: { $lt: pivot._id } },
+                ];
+              }
+            }
+          } else {
+            const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+            if (parsed?.id && mongoose.Types.ObjectId.isValid(parsed.id) && parsed.v !== undefined) {
+              const objId = new mongoose.Types.ObjectId(parsed.id);
+              if (sort === 'top') {
+                cursorOr = [
+                  { 'meter.score': { $lt: Number(parsed.v) } },
+                  { 'meter.score': Number(parsed.v), _id: { $lt: objId } },
+                ];
+              } else if (sort === 'new') {
+                cursorOr = [
+                  { createdAt: { $lt: new Date(parsed.v) } },
+                  { createdAt: new Date(parsed.v), _id: { $lt: objId } },
+                ];
+              } else {
+                cursorOr = [
+                  { hotScore: { $lt: Number(parsed.v) } },
+                  { hotScore: Number(parsed.v), _id: { $lt: objId } },
+                ];
+              }
+            }
+          }
+
+          if (cursorOr) {
+            if (!filter.$and) filter.$and = [];
+            filter.$and.push({ $or: cursorOr });
+          }
+        } catch {
+          // Ignore invalid cursor
+        }
       }
 
       const rawPosts = await Post.find(filter)
@@ -458,8 +506,20 @@ router.get(
 
       const hasMore = rawPosts.length > limitNum;
       const posts = hasMore ? rawPosts.slice(0, limitNum) : rawPosts;
-      const nextCursor =
-        hasMore && posts.length > 0 ? posts[posts.length - 1]._id.toString() : null;
+      const last = hasMore && posts.length > 0 ? posts[posts.length - 1] : null;
+      const nextCursor = last
+        ? Buffer.from(
+            JSON.stringify({
+              v:
+                sort === 'top'
+                  ? last.meter?.score ?? 0
+                  : sort === 'new'
+                    ? last.createdAt
+                    : last.hotScore ?? 0,
+              id: last._id.toString(),
+            })
+          ).toString('base64url')
+        : null;
 
       return res.status(200).json({
         community: {

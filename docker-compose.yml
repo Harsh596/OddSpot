@@ -30,6 +30,7 @@ services:
       PORT: 5001
       MONGODB_URI: mongodb://mongo:27017/oddspot
       JWT_SECRET: production-secret-minimum-32-chars-long-key-needed!
+      FUZZ_SECRET: production-fuzz-secret-minimum-32-chars-long-key!
       FRONTEND_URL: http://localhost:5173,http://localhost:3000
       TRUST_PROXY: "1"
     depends_on:

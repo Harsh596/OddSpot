@@ -58,6 +58,7 @@ const FEED_PROJECTION = {
   spotStatus: 1,
   solved: 1,
   authorId: 1,
+  communityId: 1,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -147,6 +148,11 @@ function sendCachedFeedResponse(req, res, responseBody) {
 async function buildFeedFilter({ baseFilter, sort, cursorStr, pageNum, limitNum, user = null }) {
   const filter = { ...baseFilter };
   applyShadowBanFilter(filter, user);
+  const isStaff = user && (user.role === 'moderator' || user.role === 'admin');
+  if (!isStaff && filter.underReview === undefined) {
+    filter.underReview = { $ne: true };
+  }
+
   let sortObj = { createdAt: -1, _id: -1 };
 
   if (sort === 'top') {
@@ -158,49 +164,55 @@ async function buildFeedFilter({ baseFilter, sort, cursorStr, pageNum, limitNum,
   if (cursorStr) {
     const decoded = decodeCursor(cursorStr);
     if (decoded) {
+      let cursorOr = null;
       if (decoded.rawId) {
         // Fallback: look up document by raw ID to resolve its sort key
         const pivot = await Post.findById(decoded.id).select('createdAt meter hotScore').lean();
         if (pivot) {
           if (sort === 'top') {
             const v = pivot.meter?.score ?? 0;
-            filter.$or = mongoose.trusted([
+            cursorOr = [
               { 'meter.score': { $lt: v } },
               { 'meter.score': v, _id: { $lt: pivot._id } },
-            ]);
+            ];
           } else if (sort === 'hot') {
             const v = pivot.hotScore ?? 0;
-            filter.$or = mongoose.trusted([
+            cursorOr = [
               { hotScore: { $lt: v } },
               { hotScore: v, _id: { $lt: pivot._id } },
-            ]);
+            ];
           } else {
             const v = pivot.createdAt;
-            filter.$or = mongoose.trusted([
+            cursorOr = [
               { createdAt: { $lt: new Date(v) } },
               { createdAt: new Date(v), _id: { $lt: pivot._id } },
-            ]);
+            ];
           }
         }
       } else {
         const { v, id } = decoded;
         const objId = new mongoose.Types.ObjectId(id);
         if (sort === 'top') {
-          filter.$or = mongoose.trusted([
+          cursorOr = [
             { 'meter.score': { $lt: Number(v) } },
             { 'meter.score': Number(v), _id: { $lt: objId } },
-          ]);
+          ];
         } else if (sort === 'hot') {
-          filter.$or = mongoose.trusted([
+          cursorOr = [
             { hotScore: { $lt: Number(v) } },
             { hotScore: Number(v), _id: { $lt: objId } },
-          ]);
+          ];
         } else {
-          filter.$or = mongoose.trusted([
+          cursorOr = [
             { createdAt: { $lt: new Date(v) } },
             { createdAt: new Date(v), _id: { $lt: objId } },
-          ]);
+          ];
         }
+      }
+
+      if (cursorOr) {
+        if (!filter.$and) filter.$and = [];
+        filter.$and.push({ $or: mongoose.trusted(cursorOr) });
       }
     }
   }
@@ -214,7 +226,7 @@ router.get(
   validateQuery(feedValidators.homeFeedQuerySchema),
   async (req, res, next) => {
     try {
-      const { cursor, limit = 20, sort = 'hot' } = req.query;
+      const { cursor, limit = 20, sort = 'hot', lat, lng } = req.query;
       const limitNum = Math.min(Math.max(Number(limit) || 20, 1), 50);
 
       let user = null;
@@ -246,44 +258,90 @@ router.get(
 
         return res.status(200).json({
           mode: 'rules',
-          posts: result.posts.map(serializePost),
+          posts: result.posts.map((doc) => serializePost(doc)),
           nextCursor: result.nextCursor,
           hasMore: result.hasMore,
         });
       }
 
-      // Default Home Feed Mode: posts from joined communities sorted by hotScore
-      const filter = {
+      const hasGeoCoords =
+        lat !== undefined &&
+        lng !== undefined &&
+        Number.isFinite(Number(lat)) &&
+        Number.isFinite(Number(lng));
+
+      if (sort === 'distance' && hasGeoCoords) {
+        const geoQuery = {
+          removed: { $ne: true },
+        };
+        if (joinedCommunityIds.length > 0) {
+          geoQuery.communityId = { $in: joinedCommunityIds };
+        }
+        applyShadowBanFilter(geoQuery, req.user);
+        const isStaff = req.user && (req.user.role === 'moderator' || req.user.role === 'admin');
+        if (!isStaff) {
+          geoQuery.underReview = { $ne: true };
+        }
+
+        const rawPosts = await Post.aggregate([
+          {
+            $geoNear: {
+              near: { type: 'Point', coordinates: [Number(lng), Number(lat)] },
+              distanceField: 'distanceMeters',
+              spherical: true,
+              key: 'feedLocation',
+              query: geoQuery,
+            },
+          },
+          { $limit: limitNum + 1 },
+          { $project: { ...FEED_PROJECTION, distanceMeters: 1 } },
+          {
+            $lookup: {
+              from: 'users',
+              localField: 'authorId',
+              foreignField: '_id',
+              as: '_authorDoc',
+              pipeline: [{ $project: { username: 1, avatarUrl: 1, badges: 1 } }],
+            },
+          },
+          {
+            $set: {
+              authorId: { $ifNull: [{ $arrayElemAt: ['$_authorDoc', 0] }, '$authorId'] },
+            },
+          },
+          { $unset: '_authorDoc' },
+        ]);
+
+        const hasMore = rawPosts.length > limitNum;
+        const posts = hasMore ? rawPosts.slice(0, limitNum) : rawPosts;
+
+        return res.status(200).json({
+          mode: 'default',
+          posts: posts.map((doc) => serializePost(doc)),
+          nextCursor: null,
+          hasMore,
+        });
+      }
+
+      // Default Home Feed Mode: posts from joined communities sorted by sort=hot|new|top
+      const effectiveSort = sort === 'distance' ? 'hot' : sort;
+      const baseFilter = {
         removed: { $ne: true },
       };
 
       if (joinedCommunityIds.length > 0) {
-        filter.communityId = { $in: joinedCommunityIds };
+        baseFilter.communityId = { $in: joinedCommunityIds };
       }
 
-      applyShadowBanFilter(filter, req.user);
+      const { filter, sortObj } = await buildFeedFilter({
+        baseFilter,
+        sort: effectiveSort,
+        cursorStr: cursor,
+        limitNum,
+        user: req.user,
+      });
 
-      if (cursor) {
-        try {
-          const decodedId = /^[0-9a-fA-F]{24}$/.test(cursor)
-            ? cursor
-            : JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')).id;
-          if (decodedId && mongoose.Types.ObjectId.isValid(decodedId)) {
-            filter._id = { $lt: new mongoose.Types.ObjectId(decodedId) };
-          }
-        } catch {
-          // Ignore invalid cursor
-        }
-      }
-
-      let sortObj = { hotScore: -1, _id: -1 };
-      if (sort === 'new') {
-        sortObj = { createdAt: -1, _id: -1 };
-      } else if (sort === 'top') {
-        sortObj = { 'meter.score': -1, _id: -1 };
-      }
-
-      const rawPosts = await Post.find(filter)
+      const rawPosts = await Post.find(filter, FEED_PROJECTION)
         .sort(sortObj)
         .limit(limitNum + 1)
         .populate('authorId', 'username avatarUrl badges')
@@ -292,15 +350,23 @@ router.get(
       const hasMore = rawPosts.length > limitNum;
       const posts = hasMore ? rawPosts.slice(0, limitNum) : rawPosts;
       const nextCursor =
-        hasMore && posts.length > 0 ? posts[posts.length - 1]._id.toString() : null;
+        hasMore && posts.length > 0 ? encodeCursor(effectiveSort, posts[posts.length - 1]) : null;
 
       return res.status(200).json({
         mode: 'default',
-        posts: posts.map(serializePost),
+        posts: posts.map((doc) => serializePost(doc)),
         nextCursor,
         hasMore,
       });
     } catch (err) {
+      if (err.status === 400 || err.statusCode === 400) {
+        return res.status(400).json(
+          formatErrorResponse(
+            err.code || ErrorCodes.VALIDATION_FAILED,
+            err.message || 'Invalid cursor format'
+          )
+        );
+      }
       next(err);
     }
   }
@@ -502,9 +568,10 @@ router.get(
         match['place.countryCode'] = resolved ? resolved.code : String(rawCountry).trim().toUpperCase();
       }
 
-      // Shadow-ban filter: exclude shadowBannedAuthor unless viewer is author or staff
+      // Shadow-ban and moderation-review filter: exclude hidden spots unless viewer is author or staff
       const isStaff = req.user && (req.user.role === 'moderator' || req.user.role === 'admin');
       if (!isStaff) {
+        match.underReview = { $ne: true };
         if (req.user) {
           match.$or = [
             { shadowBannedAuthor: { $ne: true } },

@@ -50,6 +50,7 @@ const userSchema = new Schema(
       type: { type: String, enum: ['Point'], default: 'Point' },
       coordinates: [Number],
     },
+    lastPostAt: { type: Date },
 
     // Customization blobs. Validate/sanitize in the API layer; cap size here.
     theme: { type: Schema.Types.Mixed, default: {} },       // colors, fonts, neon, preset name

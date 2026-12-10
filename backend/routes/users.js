@@ -3,9 +3,9 @@
 
 const express = require('express');
 const router = express.Router();
-const { User, Post, Comment, Vote, Report, Visit, Membership } = require('../models');
+const { User, Post, Comment, Vote, Report, Visit, Membership, Reaction, Notification } = require('../models');
 const { serializePost } = require('../utils/postSerializer');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, optionalAuth } = require('../middleware/auth');
 const {
   validateBody,
   feed: feedValidators,
@@ -169,11 +169,15 @@ router.get('/me/export', requireAuth, async (req, res, next) => {
     delete user.passwordResetTokenHash;
     delete user.passwordResetExpires;
 
-    const [posts, comments, votes, reports] = await Promise.all([
+    const [posts, comments, votes, reports, visits, reactions, memberships, notifications] = await Promise.all([
       Post.find({ authorId: req.user.id }).lean(),
       Comment.find({ authorId: req.user.id }).lean(),
       Vote.find({ userId: req.user.id }).lean(),
       Report.find({ reporterId: req.user.id }).lean(),
+      Visit.find({ userId: req.user.id }).lean(),
+      Reaction.find({ userId: req.user.id }).lean(),
+      Membership.find({ userId: req.user.id }).lean(),
+      Notification.find({ userId: req.user.id }).lean(),
     ]);
 
     res.json({
@@ -183,6 +187,10 @@ router.get('/me/export', requireAuth, async (req, res, next) => {
       comments,
       votes,
       reports,
+      visits,
+      reactions,
+      memberships,
+      notifications,
     });
   } catch (err) {
     next(err);
@@ -284,7 +292,7 @@ router.get('/:username/visits', async (req, res, next) => {
 });
 
 // GET /api/v1/users/:username/posts - Public posts created by a user
-router.get('/:username/posts', async (req, res, next) => {
+router.get('/:username/posts', optionalAuth, async (req, res, next) => {
   try {
     const { username } = req.params;
     if (!username || typeof username !== 'string') {
@@ -298,11 +306,21 @@ router.get('/:username/posts', async (req, res, next) => {
       return res.status(404).json(formatErrorResponse(ErrorCodes.NOT_FOUND, 'User not found'));
     }
 
-    const rawPosts = await Post.find({
+    const isStaff = req.user && ['moderator', 'admin'].includes(req.user.role);
+    const isOwner = req.user && req.user.id.toString() === user._id.toString();
+
+    const filter = {
       authorId: user._id,
       removed: { $ne: true },
-    })
+    };
+    if (!isStaff && !isOwner) {
+      filter.underReview = { $ne: true };
+      filter.shadowBannedAuthor = { $ne: true };
+    }
+
+    const rawPosts = await Post.find(filter)
       .sort({ createdAt: -1 })
+      .limit(100)
       .lean();
 
     const posts = rawPosts.map((p) => serializePost(p));

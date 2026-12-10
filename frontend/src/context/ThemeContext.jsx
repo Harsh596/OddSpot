@@ -337,6 +337,49 @@ export function ThemeProvider({ children }) {
 
   const isLowContrast = contrastRatio < 4.5;
 
+  // Sync theme from AuthContext when server-saved user preferences load
+  useEffect(() => {
+    const handleSyncTheme = (event) => {
+      const incoming = event?.detail;
+      if (!incoming) return;
+      if (typeof incoming === 'string') {
+        if (THEME_PRESETS[incoming]) {
+          setThemeState({
+            preset: incoming,
+            overrides: {},
+            font: THEME_PRESETS[incoming].font,
+            neonGlow: THEME_PRESETS[incoming].neonGlow,
+          });
+        }
+        return;
+      }
+      if (typeof incoming === 'object' && incoming.preset && THEME_PRESETS[incoming.preset]) {
+        const cleanOverrides = {};
+        if (incoming.overrides && typeof incoming.overrides === 'object') {
+          for (const [k, v] of Object.entries(incoming.overrides)) {
+            if (isValidHexColor(v)) cleanOverrides[k] = v;
+          }
+        }
+        const font = FONT_OPTIONS.some((f) => f.id === incoming.font)
+          ? incoming.font
+          : THEME_PRESETS[incoming.preset].font;
+        const neonGlow =
+          typeof incoming.neonGlow === 'boolean'
+            ? incoming.neonGlow
+            : THEME_PRESETS[incoming.preset].neonGlow;
+        setThemeState({
+          preset: incoming.preset,
+          overrides: cleanOverrides,
+          font,
+          neonGlow,
+        });
+      }
+    };
+
+    window.addEventListener('oddspot-sync-theme', handleSyncTheme);
+    return () => window.removeEventListener('oddspot-sync-theme', handleSyncTheme);
+  }, []);
+
   // Apply variables to document root
   useEffect(() => {
     const root = document.documentElement;
@@ -469,7 +512,7 @@ export function ThemeProvider({ children }) {
         throw new Error('Theme code must be a valid JSON object');
       }
 
-      const preset = THEME_PRESETS[parsed.preset] ? parsed.preset : 'neon-night';
+      const preset = THEME_PRESETS[parsed.preset] ? parsed.preset : 'sunburst';
       const cleanOverrides = {};
 
       if (parsed.overrides && typeof parsed.overrides === 'object') {

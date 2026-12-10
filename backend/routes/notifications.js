@@ -36,6 +36,19 @@ function decodeNotificationCursor(cursor) {
   }
 }
 
+// GET /api/v1/notifications/unread-count - Lightweight unread badge count
+router.get('/unread-count', async (req, res, next) => {
+  try {
+    const unreadCount = await Notification.countDocuments({
+      userId: req.user.id,
+      read: false,
+    });
+    return res.status(200).json({ unreadCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // 1. GET /api/v1/notifications
 router.get(
   '/',
