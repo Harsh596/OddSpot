@@ -55,5 +55,7 @@ npm run openapi:generate             # Regenerate docs/openapi.json & backend/do
 | [**System Architecture**](docs/ARCHITECTURE.md) | Vercel serverless handler, connection coalescing, auth & Web Locks token rotation, Oddometer anti-abuse, frontend module map |
 | [**Database, Optimization & User Checklist**](docs/DATA_AND_OPTIMIZATION.md) | All 18 MongoDB collections, campus load/M0 budget math, shipped query optimizations, and step-by-step cloud/DB setup actions |
 | [**Security & Operations Runbook**](docs/SECURITY.md) | Coordinate privacy, XSS/CSRF/injection controls, shadow-ban/moderation hierarchy, and incident response procedures |
+| [**Cookie Auth Migration Plan**](docs/COOKIE_AUTH_PLAN.md) | Target `__Host-` `httpOnly` cookie session design, CSRF protections, and phased cutover plan for custom domains |
 | [**Campus Execution Plan (Roadmap)**](docs/ROADMAP.md) | Phased 4-stage rollout from Atlas M0 / Vercel preview to Campus Alpha, Public Launch, and Multi-Campus scale |
 | [**OpenAPI Specification**](docs/openapi.json) | Machine-readable OpenAPI 3.1.0 contract synced with `/api/v1/openapi.json` |
+| [**Engineering Worklog**](WORKLOG.md) | Historical security milestones and branch `ham1` remediation log |

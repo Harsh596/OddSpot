@@ -310,19 +310,43 @@ export function CreatePost({ navigate }) {
           purpose: 'post_image',
         });
 
-        const uploadUrl = signed?.uploadUrl || signed?.signedUrl;
-        const publicUrl = signed?.publicUrl || signed?.fileUrl || signed?.url;
-        if (!uploadUrl || !publicUrl) {
-          throw new Error('Upload provider not configured');
-        }
+        let publicUrl = '';
+        if (signed?.provider === 'cloudinary' && signed?.uploadUrl && signed?.signature) {
+          const formData = new FormData();
+          formData.append('file', file);
+          formData.append('api_key', signed.apiKey);
+          formData.append('timestamp', String(signed.timestamp));
+          if (signed.folder) formData.append('folder', signed.folder);
+          if (signed.transformation) formData.append('transformation', signed.transformation);
+          formData.append('signature', signed.signature);
 
-        const putRes = await fetch(uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': mimeType },
-          body: file,
-        });
-        if (!putRes.ok) {
-          throw new Error(`Upload failed (${putRes.status})`);
+          const uploadRes = await fetch(signed.uploadUrl, {
+            method: 'POST',
+            body: formData,
+          });
+          if (!uploadRes.ok) {
+            throw new Error(`Upload failed (${uploadRes.status})`);
+          }
+          const uploaded = await uploadRes.json();
+          publicUrl = uploaded?.secure_url || uploaded?.url || '';
+          if (!publicUrl) {
+            throw new Error('Missing secure_url from Cloudinary upload');
+          }
+        } else {
+          const uploadUrl = signed?.uploadUrl || signed?.signedUrl;
+          publicUrl = signed?.publicUrl || signed?.fileUrl || signed?.url || '';
+          if (!uploadUrl || !publicUrl) {
+            throw new Error('Upload provider not configured');
+          }
+
+          const putRes = await fetch(uploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': mimeType },
+            body: file,
+          });
+          if (!putRes.ok) {
+            throw new Error(`Upload failed (${putRes.status})`);
+          }
         }
 
         if (writeIdx < nextImages.length) {

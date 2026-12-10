@@ -1,5 +1,7 @@
 # OddSpot — Idea, Workflow & Remediation Audit
 
+> Navigation: [README](../README.md) · [Architecture](ARCHITECTURE.md) · [Database & Checklist](DATA_AND_OPTIMIZATION.md) · [Security](SECURITY.md) · [Roadmap](ROADMAP.md) · [OpenAPI](openapi.json)
+
 ## 1. Campus-First Launch Thesis
 
 Location-based discovery apps frequently fail at global scale because an empty map kills Day-1 retention. Launching OddSpot as a **campus-first hyperlocal network** resolves the cold-start problem by concentrating initial scouts, creators, and physical foot traffic within a walkable `1–5 km` radius:
@@ -50,7 +52,7 @@ flowchart TD
 
 | Area | Flaw / Gap Audited | Impact Before Fix | Resolution Implemented on `ham1` |
 | --- | --- | --- | --- |
-| **Serverless Entry** | `backend/vercel.json` targeted `server.js` directly without guaranteeing `connect()` before request execution | Cold starts in Vercel could query before MongoDB connected | Created [backend/api/index.js](file:///home/antigravity/Harsh596/OddSpot/backend/api/index.js) and routed `backend/vercel.json` to it |
+| **Serverless Entry** | `backend/vercel.json` targeted `server.js` directly without guaranteeing `connect()` before request execution | Cold starts in Vercel could query before MongoDB connected | Created [backend/api/index.js](../backend/api/index.js) and routed `backend/vercel.json` to it |
 | **Cold-Start Pooling** | `backend/db.js` lacked an in-flight `connectPromise` lock and used `maxPoolSize: 10` | Parallel requests on cold lambda could spawn duplicate pools | Added `connectPromise` coalescing + `maxPoolSize: 5` on `VERCEL` |
 | **Filter Sanitization** | `db.js` enabled `sanitizeFilter: true` while `pre` hook wrapped every nested `$` key in `mongoose.trusted()` | False sense of sanitization + per-query recursion overhead | Explicitly documented Zod/route validation and removed the self-defeating hook |
 | **Location Oracle & Leaks** | `POST /:id/reveal` 403 returned `(current distance: Xm)` and fired `notifyVisit`; `POST /posts` 20m duplicate check included hidden spots + unguarded `'test_chk post'` bypass | Attackers could triangulate `hideExact` spots via reveal errors or duplicate probes | Removed distance from 403, removed false `notifyVisit`, excluded strangers' `hideExact` spots from duplicate check, gated test bypass to non-prod |

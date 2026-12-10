@@ -1,6 +1,6 @@
 # OddSpot — Security Architecture & Operations Runbook
 
-> Navigation: [README](../README.md) · [Idea & Workflow](IDEA_AND_WORKFLOW.md) · [Architecture](ARCHITECTURE.md) · [Database & Checklist](DATA_AND_OPTIMIZATION.md) · [Roadmap](ROADMAP.md) · [OpenAPI](openapi.json)
+> Navigation: [README](../README.md) · [Idea & Workflow](IDEA_AND_WORKFLOW.md) · [Architecture](ARCHITECTURE.md) · [Database & Checklist](DATA_AND_OPTIMIZATION.md) · [Cookie Auth Plan](COOKIE_AUTH_PLAN.md) · [Roadmap](ROADMAP.md) · [OpenAPI](openapi.json)
 
 ---
 
@@ -21,7 +21,7 @@
 
 ## 2. Privacy & GDPR Commitments
 
-1. **Full Account Deletion (`DELETE /api/v1/auth/me`)**: Executes inside a MongoDB transaction (with sequential cleanup fallback if transactions are unavailable) to delete the user's `Post` docs, `Comment` docs, `Vote` docs, `Reaction` docs, `Visit` docs, `Notification` docs, `PostCommenter` rows, `RefreshToken` families, and `Membership` records while decrementing affected `Community.memberCount` counters.
+1. **Account Deletion & Content Anonymization (`DELETE /api/v1/auth/me`)**: Executes inside a MongoDB transaction (with sequential cleanup fallback if transactions are unavailable) to **anonymize** the user's `Post` and `Comment` documents via reassignment to `TOMBSTONE_USER_ID`, and **delete** the `User` account, `Vote` docs, `Reaction` docs, `Visit` docs, `Notification` docs (`userId` or `actorId`), `PostCommenter` rows, `RefreshToken` families, `EmailToken` records, and `Membership` records while decrementing affected `Community.memberCount` counters.
 2. **Data Portability (`GET /api/v1/users/me/export`)**: Exports user profile, posts, comments, visits, reactions, community memberships, and notifications directly from `SettingsPage.jsx` or API.
 3. **EXIF Photo Privacy Advisory**: When relying on `UPLOAD_PROVIDER=allowlist` (HTTPS URL mode), advise campus posters never to upload unstripped raw GPS-tagged originals from personal hosts; enable Cloudinary `fl_strip_profile` or a Cloudflare R2 Worker EXIF stripper before accepting direct mobile photo uploads.
 

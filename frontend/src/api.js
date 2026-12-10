@@ -587,6 +587,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ reason, shadow }),
     }),
+  setPostVelocity: (id, { frozen, clearUnderReview = true, reason } = {}) =>
+    apiRequest(`/mod/posts/${encodeURIComponent(id)}/velocity`, {
+      method: 'POST',
+      body: JSON.stringify({ frozen, clearUnderReview, reason }),
+    }),
 
   // Admin Dashboard & Runtime Tuning
   getAdminAnalytics: () => apiRequest('/admin/analytics'),
