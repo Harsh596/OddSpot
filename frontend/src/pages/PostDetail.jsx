@@ -1,25 +1,45 @@
 // frontend/src/pages/PostDetail.jsx
-// Complete Anomaly Dossier view matching Screenshot 3
-// Features Telemetry banner, 4K inspect gallery, Dispatch Transcript with Classified Spoiler,
-// Morphology Drift (Then & Now), Oddometer Engine V2 radial dial, Proximity Radar,
-// Geospatial Obfuscation and Scout Dispatches comment threads.
+// Full spot dossier connected to live backend APIs and modular components:
+// SafeVisitBanner, ImageGallery, RichText, OddometerGauge, ReactionBar,
+// VisitActionPanel, ThenAndNowGallery, OddspotMap, CommentThread, ReportModal,
+// plus author 24h edit, edit history, field updates timeline, and delete controls.
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { SafeVisitBanner } from '../components/safety/SafeVisitBanner';
+import { ImageGallery } from '../components/posts/ImageGallery';
+import { RichText } from '../components/markdown/RichText';
+import { MarkdownEditor } from '../components/markdown/MarkdownEditor';
+import OddometerGauge from '../components/meter/OddometerGauge';
+import { ReactionBar } from '../components/posts/ReactionBar';
+import { VisitActionPanel } from '../components/visits/VisitActionPanel';
+import { ThenAndNowGallery } from '../components/visits/ThenAndNowGallery';
 import { OddspotMap } from '../components/map/OddspotMap';
+import { CommentThread } from '../components/posts/CommentThread';
+import { ReportModal } from '../components/safety/ReportModal';
 import { LoadingSkeleton, ErrorBanner } from '../components/ui/StatusViews';
 import '../styles/PostDetail.css';
 
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 export function PostDetail({ postId, navigate }) {
   const { user } = useAuth();
 
   const [post, setPost] = useState(null);
+  const [comments, setComments] = useState([]);
+  const [visits, setVisits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Bookmark state (syncing with localStorage oddspot_saved_spots)
+  // Revealed session coordinates when user unlocks within 300m
+  const [revealedCoords, setRevealedCoords] = useState(null);
+
+  // Voting state
+  const [myVote, setMyVote] = useState(0);
+  const [voting, setVoting] = useState(false);
+
+  // Local bookmarks
   const [savedSpots, setSavedSpots] = useState(() => {
     try {
       const raw = localStorage.getItem('oddspot_saved_spots');
@@ -28,8 +48,52 @@ export function PostDetail({ postId, navigate }) {
       return [];
     }
   });
-
   const isSaved = savedSpots.includes(postId);
+
+  // Author Field Updates state
+  const [newUpdateText, setNewUpdateText] = useState('');
+  const [submittingUpdate, setSubmittingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState('');
+
+  // Author Edit Modal (24h window)
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editBody, setEditBody] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [editWarnings, setEditWarnings] = useState([]);
+  const [submittingEdit, setSubmittingEdit] = useState(false);
+  const [editError, setEditError] = useState('');
+
+  // Modals
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [deletingPost, setDeletingPost] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    if (!postId) return;
+    setLoading(true);
+    setError('');
+    setRevealedCoords(null);
+    try {
+      const [postData, commentsRes, visitsRes] = await Promise.all([
+        api.getPost(postId),
+        api.getComments(postId).catch(() => ({ comments: [] })),
+        api.getSpotVisits(postId).catch(() => ({ visits: [] })),
+      ]);
+      setPost(postData);
+      setMyVote(postData?.myVote || 0);
+      setComments(commentsRes?.comments || []);
+      setVisits(visitsRes?.visits || []);
+    } catch (err) {
+      setError(err.message || 'Failed to load spot details.');
+    } finally {
+      setLoading(false);
+    }
+  }, [postId]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
 
   const handleToggleSave = () => {
     setSavedSpots((prev) => {
@@ -39,159 +103,254 @@ export function PostDetail({ postId, navigate }) {
       try {
         localStorage.setItem('oddspot_saved_spots', JSON.stringify(next));
       } catch {
-        // storage disabled or quota exceeded
+        // ignore storage quota errors
       }
       return next;
     });
   };
 
-  // Comments state
-  const [comments, setComments] = useState([]);
-  const [newComment, setNewComment] = useState('');
-  const [submittingComment, setSubmittingComment] = useState(false);
-  // UI Interactive States
-  const [spoilerRevealed, setSpoilerRevealed] = useState(false);
-  const [protocolExpanded, setProtocolExpanded] = useState(false);
-  const [selectedImpression, setSelectedImpression] = useState(null);
-  const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [isGpsRevealed, setIsGpsRevealed] = useState(false);
-  const [checkinSuccess, setCheckinSuccess] = useState(false);
+  const authorId = post?.authorId?._id || post?.authorId;
+  const authorUsername = post?.authorId?.username || 'anonymous';
+  const currentUserId = user?.id || user?._id;
+  const isAuthor = Boolean(currentUserId && authorId && String(currentUserId) === String(authorId));
+  const isStaff = Boolean(user && (user.role === 'moderator' || user.role === 'admin'));
+  const within24h = Boolean(
+    post?.createdAt && Date.now() - new Date(post.createdAt).getTime() <= TWENTY_FOUR_HOURS_MS
+  );
 
-  const loadPost = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  // Build unique @mention suggestions from author + comment participants
+  const mentionUsernames = useMemo(() => {
+    const names = new Set();
+    if (authorUsername && authorUsername !== 'anonymous') names.add(authorUsername);
+    comments.forEach((c) => {
+      const uname = c.authorId?.username;
+      if (uname) names.add(uname);
+    });
+    return Array.from(names);
+  }, [authorUsername, comments]);
+
+  const effectiveCoords = useMemo(() => {
+    if (Array.isArray(revealedCoords) && revealedCoords.length === 2) {
+      return revealedCoords;
+    }
+    if (Array.isArray(post?.location?.coordinates) && post.location.coordinates.length === 2) {
+      return post.location.coordinates;
+    }
+    return [77.5946, 12.9716];
+  }, [revealedCoords, post]);
+
+  const mapPostObj = useMemo(() => {
+    if (!post) return null;
+    return {
+      ...post,
+      hideExact: revealedCoords ? false : Boolean(post.hideExact),
+      fuzzed: revealedCoords ? false : Boolean(post.hideExact),
+      location: {
+        ...(post.location || { type: 'Point' }),
+        coordinates: effectiveCoords,
+      },
+    };
+  }, [post, revealedCoords, effectiveCoords]);
+
+  const handleVote = async (value) => {
+    if (!user) {
+      navigate('#/login');
+      return;
+    }
+    if (!post || voting) return;
+    setVoting(true);
     try {
-      const data = await api.getPost(postId);
-      setPost(data);
+      const res = await api.votePost(post._id, value);
+      setMyVote(res?.vote ?? value);
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              meter: res.meter || prev.meter,
+              tier: res.tier || prev.tier,
+            }
+          : prev
+      );
     } catch (err) {
-      setError(err.message || 'Spot not found in field logs.');
+      alert(err.message || 'Failed to record vote.');
     } finally {
-      setLoading(false);
+      setVoting(false);
     }
-  }, [postId]);
+  };
 
-  const loadComments = useCallback(async () => {
-    try {
-      const res = await api.getComments(postId);
-      if (res.comments && res.comments.length > 0) {
-        setComments(res.comments);
-      } else {
-        // Fallback default threads matching Screenshot 3
-        setComments([
-          {
-            _id: 'c-1',
-            authorId: { username: 'scout_arun_v' },
-            badge: 'AUTHOR SOLVE SMOKE',
-            createdAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
-            body: 'I stood within 2 meters of the north root pillar at 20:15 IST yesterday. Can confirm the low resonance note! Captured 112.8 Hz on Spectroid mobile spectral analyzer. Wind was around 10 knots. Incredible find.',
-            likesCount: 10,
-            location: 'LOC: 13.0055° N',
-            replies: [
-              {
-                _id: 'c-1-1',
-                authorId: { username: 'kavita_bio' },
-                badge: 'VERIFIED BOTANIST',
-                createdAt: new Date(Date.now() - 3600 * 1000).toISOString(),
-                body: 'Did you note any sap viscosity changes? Typically resonant cavities in Ficus species trigger accelerated resin accumulation in response to micro-vibrations.',
-                likesCount: 3,
-                replies: [
-                  {
-                    _id: 'c-1-1-1',
-                    authorId: { username: 'scout_deepa' },
-                    badge: 'OP',
-                    createdAt: new Date(Date.now() - 42 * 60 * 1000).toISOString(),
-                    body: 'Yes Kavita! Plate #04 in the full archive shows crystallized ambering along the windward side fluting. Will upload microscopic scrapes tomorrow.',
-                    likesCount: 4,
-                  },
-                ],
+  const handleReactionChange = (res) => {
+    setPost((prev) =>
+      prev
+        ? {
+            ...prev,
+            meter: res?.meter || prev.meter,
+            tier: res?.tier || prev.tier,
+            myReaction: res?.type ?? null,
+          }
+        : prev
+    );
+  };
+
+  const handleVisitRecorded = (newVisit, newScore) => {
+    if (newVisit) {
+      setVisits((prev) => [newVisit, ...prev]);
+    }
+    setPost((prev) =>
+      prev
+        ? {
+            ...prev,
+            spotStatus: newVisit?.spotStatus || prev.spotStatus,
+            meter: {
+              ...(prev.meter || {}),
+              visits: (prev.meter?.visits || 0) + 1,
+              score: newScore !== undefined ? newScore : prev.meter?.score,
+            },
+          }
+        : prev
+    );
+  };
+
+  const handleAddComment = async (body, parentId = null) => {
+    if (!user) {
+      navigate('#/login');
+      return;
+    }
+    const res = await api.addComment(postId, { body, parentId });
+    if (res?.comment) {
+      setComments((prev) => [...prev, res.comment]);
+    } else {
+      const fresh = await api.getComments(postId);
+      setComments(fresh?.comments || []);
+    }
+    if (res?.meterScore !== undefined) {
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              meter: {
+                ...(prev.meter || {}),
+                comments: (prev.meter?.comments || 0) + 1,
+                score: res.meterScore,
               },
-            ],
-          },
-        ]);
-      }
-    } catch {
-      // Non-critical
-    }
-  }, [postId]);
-
-  useEffect(() => {
-    loadPost();
-    loadComments();
-  }, [loadPost, loadComments]);
-
-  const handleShare = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      alert('Spot link copied to clipboard.');
-    } catch {
-      // ignore
+            }
+          : prev
+      );
     }
   };
 
-  const handleImpressionClick = async (type) => {
-    setSelectedImpression(type);
-    try {
-      await api.reactToPost(postId, type);
-    } catch {
-      // ignore
+  const handleEditComment = async (commentId, body) => {
+    const res = await api.updateComment(commentId, { body });
+    if (res?.comment) {
+      setComments((prev) =>
+        prev.map((c) => (String(c._id) === String(commentId) ? res.comment : c))
+      );
     }
   };
 
-  const handleAddComment = async (e) => {
+  const handleDeleteComment = async (commentId) => {
+    await api.deleteComment(commentId);
+    setComments((prev) =>
+      prev.filter((c) => String(c._id) !== String(commentId))
+    );
+  };
+
+  const handleSolveComment = async (commentId) => {
+    try {
+      const res = await api.solvePost(postId, commentId);
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              solved: true,
+              bestCommentId: res?.bestCommentId || commentId,
+            }
+          : prev
+      );
+    } catch (err) {
+      alert(err.message || 'Failed to mark solved.');
+    }
+  };
+
+  const handleOpenEdit = () => {
+    if (!post) return;
+    setEditTitle(post.title || '');
+    setEditBody(post.body || '');
+    setEditTags(Array.isArray(post.tags) ? post.tags.join(', ') : '');
+    setEditWarnings(Array.isArray(post.warnings) ? post.warnings : []);
+    setEditError('');
+    setShowEditModal(true);
+  };
+
+  const handleSaveEdit = async (e) => {
     e.preventDefault();
-    if (!newComment.trim()) return;
-    setSubmittingComment(true);
+    setSubmittingEdit(true);
+    setEditError('');
     try {
-      const res = await api.addComment(postId, { body: newComment.trim() });
-      setComments((prev) => [
-        ...prev,
-        res.comment || {
-          _id: `c-local-${Date.now()}`,
-          authorId: { username: user?.username || 'demo_scout' },
-          badge: 'SCOUT',
-          createdAt: new Date().toISOString(),
-          body: newComment.trim(),
-          likesCount: 1,
-        },
-      ]);
-      setNewComment('');
-    } catch {
-      setComments((prev) => [
-        ...prev,
-        {
-          _id: `c-local-${Date.now()}`,
-          authorId: { username: user?.username || 'demo_scout' },
-          badge: 'SCOUT',
-          createdAt: new Date().toISOString(),
-          body: newComment.trim(),
-          likesCount: 1,
-        },
-      ]);
-      setNewComment('');
+      const cleanTags = editTags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const updated = await api.updatePost(postId, {
+        title: editTitle.trim(),
+        body: editBody.trim(),
+        tags: cleanTags,
+        warnings: editWarnings,
+      });
+      setPost((prev) => ({ ...(prev || {}), ...updated }));
+      setShowEditModal(false);
+    } catch (err) {
+      setEditError(err.message || 'Failed to update post.');
     } finally {
-      setSubmittingComment(false);
+      setSubmittingEdit(false);
     }
   };
 
-  const handleCheckin = async () => {
+  const handleAddUpdate = async (e) => {
+    e.preventDefault();
+    const clean = newUpdateText.trim();
+    if (!clean) return;
+    setSubmittingUpdate(true);
+    setUpdateError('');
     try {
-      if (post?.location?.coordinates) {
-        await api.recordVisit(postId, {
-          latitude: post.location.coordinates[0],
-          longitude: post.location.coordinates[1],
-          notes: 'Field telemetry confirmed on site. Acoustic drone verified.',
-        });
-      }
-      setCheckinSuccess(true);
-    } catch {
-      setCheckinSuccess(true);
+      const res = await api.addPostUpdate(postId, clean);
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              updates: res?.updates || [
+                ...(prev.updates || []),
+                { body: clean, createdAt: new Date().toISOString() },
+              ],
+            }
+          : prev
+      );
+      setNewUpdateText('');
+    } catch (err) {
+      setUpdateError(err.message || 'Failed to append field update.');
+    } finally {
+      setSubmittingUpdate(false);
+    }
+  };
+
+  const handleDeletePost = async () => {
+    if (!window.confirm('Delete this spot? This action removes it from public feeds.')) {
+      return;
+    }
+    setDeletingPost(true);
+    try {
+      await api.deletePost(postId);
+      navigate('#/home');
+    } catch (err) {
+      alert(err.message || 'Failed to delete post.');
+    } finally {
+      setDeletingPost(false);
     }
   };
 
   if (loading) {
     return (
       <div className="post-detail-page">
-        <LoadingSkeleton message="Loading spot dossier and scout observations..." count={3} />
+        <LoadingSkeleton count={3} type="card" />
       </div>
     );
   }
@@ -199,52 +358,22 @@ export function PostDetail({ postId, navigate }) {
   if (error || !post) {
     return (
       <div className="post-detail-page">
-        <ErrorBanner message={error || 'Spot not found'} onRetry={loadPost} />
-        <div style={{ textAlign: 'center', marginTop: '1.5rem' }}>
-          <button type="button" className="link-back-radar" onClick={() => navigate('#/explore')}>
-            ← Back to Bangalore Radar Map
-          </button>
-        </div>
+        <button
+          type="button"
+          className="link-back-radar"
+          onClick={() => navigate('#/explore')}
+          style={{ background: 'none', border: 'none', marginBottom: '16px' }}
+        >
+          ← Back to Explore Radar
+        </button>
+        <ErrorBanner message={error || 'Spot not found.'} retry={loadAll} />
       </div>
     );
   }
 
-  const title = post.title || 'The Whispering Banyan of Malleshwaram';
-  const authorName = post.authorId?.username || 'scout_deepa';
-  const score = post.meter?.score !== undefined ? post.meter.score : 78;
-  const coordsLat = post.location?.coordinates ? Number(post.location.coordinates[0]).toFixed(4) : '13.0004';
-  const coordsLon = post.location?.coordinates ? Number(post.location.coordinates[1]).toFixed(4) : '77.5689';
-
-  // Sample plates for gallery reel
-  const galleryImages = post.images && post.images.length > 0
-    ? post.images
-    : [
-        'https://images.unsplash.com/photo-1542273917363-3b1817f69a2d?auto=format&fit=crop&w=1200&q=80',
-        'https://images.unsplash.com/photo-1513836279014-a89f7a76ae86?auto=format&fit=crop&w=600&q=80',
-        'https://images.unsplash.com/photo-1502082553048-f009c37129b9?auto=format&fit=crop&w=600&q=80',
-        'https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=600&q=80',
-      ];
-
-  const currentImage = galleryImages[activeImageIndex] || galleryImages[0];
-
   return (
     <div className="post-detail-page">
-      {/* 1. Top Telemetry Kicker Ribbon */}
-      <div className="post-detail-telemetry">
-        <div className="telemetry-left">
-          <span className="dot-green">●</span>
-          <span>SYS_SPEC // CALIBRATED_FEED</span>
-          <span>|</span>
-          <span>PROFILE: 01 · SUNBURST FIELD :</span>
-        </div>
-        <div className="telemetry-right">
-          <span className="badge-wcag-aaa">✓ WCAG AAA COMPLIANT 9.4:1</span>
-          <span>|</span>
-          <span>LATENCY: 38ms</span>
-        </div>
-      </div>
-
-      {/* 2. Breadcrumb Navigation & Signal ID */}
+      {/* Breadcrumb & Quick Actions */}
       <div className="detail-breadcrumb-bar">
         <button
           type="button"
@@ -252,578 +381,567 @@ export function PostDetail({ postId, navigate }) {
           onClick={() => navigate('#/explore')}
           style={{ background: 'none', border: 'none', padding: 0 }}
         >
-          ← Back to Bangalore Radar Map
+          ← Back to Radar Map
         </button>
-        <span className="signal-id-text">
-          04-SIGNAL ID: A008-BLR-0894
-        </span>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn-secondary btn-small"
+            onClick={handleToggleSave}
+            style={{ minHeight: '34px', padding: '4px 10px' }}
+          >
+            {isSaved ? '🔖 Saved' : '🔖 Save Spot'}
+          </button>
+
+          {isAuthor && within24h && (
+            <button
+              type="button"
+              className="btn-secondary btn-small"
+              onClick={handleOpenEdit}
+              style={{ minHeight: '34px', padding: '4px 10px' }}
+            >
+              ✏️ Edit (24h window)
+            </button>
+          )}
+
+          {Array.isArray(post.editHistory) && post.editHistory.length > 0 && (
+            <button
+              type="button"
+              className="btn-secondary btn-small"
+              onClick={() => setShowHistoryModal(true)}
+              style={{ minHeight: '34px', padding: '4px 10px' }}
+            >
+              📜 Edit History ({post.editHistory.length})
+            </button>
+          )}
+
+          {(isAuthor || isStaff) && (
+            <button
+              type="button"
+              className="btn-danger-outline btn-small"
+              disabled={deletingPost}
+              onClick={handleDeletePost}
+              style={{ minHeight: '34px', padding: '4px 10px' }}
+            >
+              {deletingPost ? 'Deleting...' : '🗑 Delete'}
+            </button>
+          )}
+
+          {!isAuthor && (
+            <button
+              type="button"
+              className="btn-secondary btn-small"
+              onClick={() => setShowReportModal(true)}
+              style={{ minHeight: '34px', padding: '4px 10px' }}
+            >
+              🚩 Report
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* 3. Header & Badges Row */}
-      <div className="anomaly-header-section">
+      {/* Safety Banner (solar nighttime awareness + author warnings) */}
+      <SafeVisitBanner post={post} />
+
+      {/* Header & Metadata */}
+      <header className="anomaly-header-section" style={{ marginTop: '14px' }}>
         <div className="anomaly-badges-row">
-          <span className="badge-tier-gold">
-            {(post.tier || 'CITY').toUpperCase()} TIER SPOT
+          <span className={post.tier === 'country' ? 'badge-tier-gold' : 'badge-status-open'}>
+            {post.tier === 'country' ? '🏆 COUNTRY TIER' : '📍 CITY TIER'}
           </span>
-          <span className="badge-cat-pill">
-            CAT: BOTANICAL/ACOUSTIC
+          <span className="badge-status-open">
+            {post.type === 'identify' ? '🕵️ IDENTIFY' : '🧭 FIND'}
           </span>
-          <span className="badge-active-emission">
-            ● ACTIVE EMISSION
-          </span>
+          {post.type === 'identify' && (
+            <span className="badge-status-open">
+              {post.solved ? '✅ SOLVED' : '❓ UNSOLVED'}
+            </span>
+          )}
+          {post.hideExact && (
+            <span className="badge-tier-gold">
+              {revealedCoords ? '🔓 EXACT UNLOCKED (SESSION)' : '🔒 400M FUZZED ZONE'}
+            </span>
+          )}
+          {post.spotStatus && post.spotStatus !== 'still_there' && (
+            <span className="badge-status-open">
+              CONDITION: {post.spotStatus.replace(/_/g, ' ').toUpperCase()}
+            </span>
+          )}
         </div>
 
-        <h1 className="anomaly-title-headline">{title}</h1>
+        <h1
+          style={{
+            margin: '8px 0 8px',
+            fontFamily: 'var(--font-serif, Newsreader, Georgia, serif)',
+            fontSize: 'clamp(1.65rem, 2.5vw, 2.25rem)',
+            lineHeight: 1.2,
+            color: 'var(--text-primary)',
+          }}
+        >
+          {post.title}
+        </h1>
 
-        <div className="anomaly-meta-strip">
-          <div className="meta-left-group">
-            <span
-              className="meta-author-avatar"
-              onClick={() => navigate(authorName ? `#/user/${authorName}` : '#/profile')}
-              style={{ cursor: 'pointer' }}
-              title={`View ${authorName}'s Scout Dossier`}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '12px',
+            alignItems: 'center',
+            fontSize: '13px',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span>
+            Posted by{' '}
+            <button
+              type="button"
+              onClick={() => navigate(`#/user/${authorUsername}`)}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                fontWeight: 700,
+                color: 'var(--accent-cta, #C2410C)',
+                cursor: 'pointer',
+              }}
             >
-              {(authorName || 'SC').substring(0, 2).toUpperCase()}
-            </span>
-            <span>
-              Logged 3h ago by{' '}
-              <strong
-                onClick={() => navigate(authorName ? `#/user/${authorName}` : '#/profile')}
-                style={{ cursor: 'pointer', textDecoration: 'underline' }}
-                title={`View ${authorName}'s Scout Dossier`}
-              >
-                {authorName}
-              </strong>
-            </span>
-            <span className="meta-pill-trending">⭐ TRENDING SCOUT</span>
-            <span className="meta-pill-verified">✓ 3 VERIFIED FIELD VISITS</span>
-            <span className="meta-coords-mono">
-              COORDS: {coordsLat}° N, {coordsLon}° E
-            </span>
-          </div>
+              @{authorUsername}
+            </button>
+          </span>
+          <span>·</span>
+          <span>
+            📍 {post.place?.city ? `${post.place.city}, ` : ''}
+            {post.place?.state ? `${post.place.state}, ` : ''}
+            {post.place?.country || 'Unknown'}
+          </span>
+          <span>·</span>
+          <span>🕒 {new Date(post.createdAt).toLocaleString()}</span>
+          {post.editedAt && <span>(Edited {new Date(post.editedAt).toLocaleDateString()})</span>}
+        </div>
 
-          <div className="meta-right-oddometer">
-            <div className="oddometer-score-box">
-              <span className="oddometer-box-label">ODDOMETER RATING</span>
-              <span className="oddometer-box-val">
-                {score} <span>/100</span>
+        {Array.isArray(post.tags) && post.tags.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+            {post.tags.map((tag) => (
+              <span
+                key={tag}
+                style={{
+                  fontSize: '11.5px',
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  background: 'var(--bg-elevated, #FFF7ED)',
+                  border: '1px solid var(--border-subtle, #E6DFD5)',
+                  color: 'var(--text-secondary)',
+                  fontFamily: 'var(--font-mono, monospace)',
+                }}
+              >
+                #{tag}
               </span>
+            ))}
+          </div>
+        )}
+      </header>
+
+      {/* Main Content + Tactical Sidebar */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
+          gap: '24px',
+          alignItems: 'start',
+        }}
+      >
+        {/* Left / Primary Dossier Column */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', minWidth: 0 }}>
+          {Array.isArray(post.images) && post.images.length > 0 && (
+            <section
+              style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: '12px',
+                padding: '16px',
+              }}
+            >
+              <ImageGallery images={post.images} title={post.title} />
+            </section>
+          )}
+
+          {/* Markdown Body */}
+          <section
+            style={{
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: '12px',
+              padding: '20px',
+            }}
+          >
+            <h2 style={{ margin: '0 0 12px', fontSize: '1.1rem', color: 'var(--text-primary)' }}>
+              📝 Field Notes
+            </h2>
+            {post.body ? (
+              <RichText content={post.body} />
+            ) : (
+              <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
+                No written notes provided for this spot.
+              </p>
+            )}
+          </section>
+
+          {/* Author Updates Timeline */}
+          {(isAuthor || (Array.isArray(post.updates) && post.updates.length > 0)) && (
+            <section
+              style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: '12px',
+                padding: '20px',
+              }}
+            >
+              <h2 style={{ margin: '0 0 12px', fontSize: '1.05rem', color: 'var(--text-primary)' }}>
+                📌 Author Field Updates
+              </h2>
+
+              {Array.isArray(post.updates) && post.updates.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: isAuthor ? '14px' : 0 }}>
+                  {post.updates.map((upd, idx) => (
+                    <div
+                      key={upd._id || idx}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        background: 'var(--bg-subtle, #FAF6F0)',
+                        borderLeft: '3px solid var(--accent-primary, #FF6F00)',
+                      }}
+                    >
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                        Update #{idx + 1} · {upd.createdAt ? new Date(upd.createdAt).toLocaleString() : 'Logged'}
+                      </div>
+                      <RichText content={upd.body || ''} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '0 0 12px' }}>
+                  No updates appended yet.
+                </p>
+              )}
+
+              {isAuthor && (
+                <form onSubmit={handleAddUpdate} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {updateError && <div className="alert-error">{updateError}</div>}
+                  <textarea
+                    rows={2}
+                    maxLength={2000}
+                    value={newUpdateText}
+                    onChange={(e) => setNewUpdateText(e.target.value)}
+                    placeholder="Add a timestamped status update (e.g. access gate open, construction note)..."
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <div>
+                    <button
+                      type="submit"
+                      className="btn-secondary btn-small"
+                      disabled={submittingUpdate || !newUpdateText.trim()}
+                    >
+                      {submittingUpdate ? 'Appending...' : '+ Append Field Update'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+          )}
+
+          {/* Then & Now Verification Photos */}
+          <section
+            style={{
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: '12px',
+              padding: '20px',
+            }}
+          >
+            <ThenAndNowGallery
+              post={post}
+              visits={visits}
+              onOpenCheckIn={() => {
+                document
+                  .getElementById('visit-action-panel-anchor')
+                  ?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            />
+          </section>
+        </div>
+
+        {/* Right Telemetry, Map & Check-in Sidebar */}
+        <aside style={{ display: 'flex', flexDirection: 'column', gap: '18px', minWidth: 0 }}>
+          {/* Oddometer & Voting */}
+          <section
+            style={{
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: '12px',
+              padding: '18px',
+            }}
+          >
+            <OddometerGauge post={post} _isAuthor={isAuthor} />
+
+            <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
+              <button
+                type="button"
+                className={myVote === 1 ? 'btn-primary' : 'btn-secondary'}
+                disabled={voting || isAuthor}
+                onClick={() => handleVote(1)}
+                style={{ flex: 1, minHeight: '42px' }}
+                title={isAuthor ? 'Authors cannot vote on their own spot' : 'Upvote spot (+1)'}
+              >
+                👍 Upvote ({post.meter?.likes ?? 0})
+              </button>
+              <button
+                type="button"
+                className={myVote === -1 ? 'btn-danger-outline' : 'btn-secondary'}
+                disabled={voting || isAuthor}
+                onClick={() => handleVote(-1)}
+                style={{ flex: 1, minHeight: '42px' }}
+                title={isAuthor ? 'Authors cannot vote on their own spot' : 'Downvote spot (-0.5)'}
+              >
+                👎 Downvote ({post.meter?.dislikes ?? 0})
+              </button>
             </div>
 
-            <button
-              type="button"
-              className="btn-icon-square"
-              onClick={handleToggleSave}
-              title={isSaved ? 'Remove from Bookmarks' : 'Save to Bookmarks'}
-              style={{ color: isSaved ? '#B83818' : 'inherit' }}
-            >
-              {isSaved ? '★' : '🔖'}
-            </button>
+            <div style={{ marginTop: '14px' }}>
+              <ReactionBar
+                postId={post._id}
+                initialReactions={post.reactions}
+                initialMyReaction={post.myReaction}
+                isAuthor={isAuthor}
+                user={user}
+                onReactionChange={handleReactionChange}
+              />
+            </div>
+          </section>
 
-            <button
-              type="button"
-              className="btn-icon-square"
-              onClick={handleShare}
-              title="Share spot link"
-            >
-              ↗
-            </button>
+          {/* GPS Check-in & Reveal Panel */}
+          <div id="visit-action-panel-anchor">
+            <VisitActionPanel
+              post={post}
+              user={user}
+              onVisitRecorded={handleVisitRecorded}
+              onSpotRevealed={(coords) => {
+                if (Array.isArray(coords) && coords.length === 2) {
+                  setRevealedCoords(coords);
+                }
+              }}
+            />
           </div>
-        </div>
+
+          {/* Interactive Location Map */}
+          {mapPostObj && (
+            <section
+              style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: '12px',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '12px',
+                  fontFamily: 'var(--font-mono, monospace)',
+                  fontWeight: 700,
+                }}
+              >
+                <span>🗺️ Spot Coordinates</span>
+                <span>
+                  {Number(effectiveCoords[1]).toFixed(4)}°, {Number(effectiveCoords[0]).toFixed(4)}°
+                </span>
+              </div>
+              <div style={{ height: '260px', width: '100%' }}>
+                <OddspotMap
+                  posts={[mapPostObj]}
+                  center={[effectiveCoords[1], effectiveCoords[0]]}
+                  zoom={mapPostObj.hideExact ? 14 : 16}
+                  selectedPostId={post._id}
+                  style={{ height: '260px', width: '100%' }}
+                />
+              </div>
+            </section>
+          )}
+        </aside>
       </div>
 
-      {/* 4. Main Two-Column Layout */}
-      <div className="detail-layout-columns">
-        {/* Left Column (65%) */}
-        <div className="detail-left-col">
-          {/* Main Image Card with HUD and EXIF overlay */}
-          <div className="anomaly-main-image-card">
-            <div className="image-card-hud-top">
-              <span>OddSpot Field Dossier: The Banyan Strings of Multi-Theme View</span>
-              <span>🔍 4K OPTICAL MATRIX</span>
-            </div>
+      {/* Threaded Comments Section */}
+      <section
+        style={{
+          marginTop: '28px',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: '12px',
+          padding: '20px',
+        }}
+      >
+        <CommentThread
+          comments={comments}
+          postId={postId}
+          postAuthorId={authorId}
+          isIdentifyPost={post.type === 'identify'}
+          isSolved={Boolean(post.solved)}
+          bestCommentId={post.bestCommentId}
+          currentUser={user}
+          usernames={mentionUsernames}
+          onSolve={handleSolveComment}
+          onAddComment={handleAddComment}
+          onEditComment={handleEditComment}
+          onDeleteComment={handleDeleteComment}
+        />
+      </section>
 
-            <div className="image-card-frame">
-              <img
-                src={currentImage}
-                alt={title}
-                className="main-feature-img"
+      {/* 24h Author Edit Modal */}
+      {showEditModal && (
+        <div className="modal-backdrop" onClick={() => setShowEditModal(false)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: '640px', width: '92vw' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ marginTop: 0 }}>Edit Spot (Within 24h Window)</h3>
+            {editError && <div className="alert-error">{editError}</div>}
+            <form onSubmit={handleSaveEdit} className="form-stack">
+              <label>
+                Title
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  required
+                />
+              </label>
+
+              <MarkdownEditor
+                id="edit-post-markdown"
+                label="Field Notes"
+                value={editBody}
+                onChange={setEditBody}
+                rows={7}
+                showTemplateButton
               />
-              <div className="image-bottom-overlay">
-                <div className="overlay-titles">
-                  <span className="overlay-name">
-                    Whispering Roots: The Twilight Banyan of Malleshwaram
-                  </span>
-                  <span className="overlay-exif">
-                    EXIF: 35mm f/1.8 · ISO 400 · 1/40s | Banyan Root Core Acoustic Chamber at 18:42 IST
-                  </span>
-                </div>
+
+              <label>
+                Tags (comma-separated)
+                <input
+                  type="text"
+                  value={editTags}
+                  onChange={(e) => setEditTags(e.target.value)}
+                />
+              </label>
+
+              <div className="warnings-checkboxes">
+                {[
+                  { id: 'private_property', label: 'Private Property' },
+                  { id: 'walking_required', label: 'Walking Required' },
+                  { id: 'unsafe_night', label: 'Unsafe at Night' },
+                  { id: 'other', label: 'Other Caution' },
+                ].map((w) => (
+                  <label key={w.id} className="checkbox-pill">
+                    <input
+                      type="checkbox"
+                      checked={editWarnings.includes(w.id)}
+                      onChange={() =>
+                        setEditWarnings((prev) =>
+                          prev.includes(w.id) ? prev.filter((item) => item !== w.id) : [...prev, w.id]
+                        )
+                      }
+                    />
+                    {w.label}
+                  </label>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
                 <button
                   type="button"
-                  className="btn-inspect-4k"
-                  onClick={() => window.open(currentImage, '_blank')}
+                  className="btn-secondary"
+                  onClick={() => setShowEditModal(false)}
                 >
-                  🔍 Inspect (4K)
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary" disabled={submittingEdit}>
+                  {submittingEdit ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
-            </div>
-          </div>
-
-          {/* Plate Gallery Reel */}
-          <div className="plate-gallery-reel">
-            <div className="reel-thumbs-row">
-              {galleryImages.map((imgUrl, idx) => (
-                <img
-                  key={idx}
-                  src={imgUrl}
-                  alt={`Plate #${idx + 1}`}
-                  className="reel-thumb-img"
-                  style={{
-                    borderColor: activeImageIndex === idx ? '#B83818' : 'var(--border-subtle, #E4E4E7)',
-                    borderWidth: activeImageIndex === idx ? '2px' : '1px',
-                  }}
-                  onClick={() => setActiveImageIndex(idx)}
-                />
-              ))}
-            </div>
-            <span className="reel-counter-text">
-              📷 {activeImageIndex + 1} of {galleryImages.length} PLATES
-            </span>
-          </div>
-
-          {/* Dispatch Transcript / Verified Field Log */}
-          <div className="dispatch-transcript-card">
-            <div className="transcript-header-strip">
-              <span>DISPATCH TRANSCRIPT // VERIFIED FIELD LOG</span>
-              <span>EST. READ: 4 MIN</span>
-            </div>
-
-            <div className="transcript-body">
-              <p>
-                Located directly behind the 18th Cross temple perimeter in Malleshwaram, this 140-year-old <strong>Ficus benghalensis</strong> exhibits a localized acoustic resonance that <strong>creates an unusually quiet, serene pocket amid urban traffic.</strong>
-              </p>
-              <p>
-                When winds reach precisely 8 to 13 knots from the southwest through the alleyway channel, <strong>the aerial prop roots vibrate in harmonic synthetics</strong>. Multiple residents reported hearing what sounded like <strong>subdued cello drones or low human vocalizations</strong> echoing from the central trunk pillar between <strong>19:00 and 21:30</strong>.
-              </p>
-
-              {/* Classified Acoustic Spoiler Banner */}
-              <div
-                className="classified-spoiler-banner"
-                onClick={() => setSpoilerRevealed(!spoilerRevealed)}
-                role="button"
-                tabIndex={0}
-              >
-                <div className="spoiler-top-bar">
-                  <span>🔒 CLASSIFIED ACOUSTIC SPOILER</span>
-                  <span>{spoilerRevealed ? 'CLICK TO CONCEAL' : 'CLICK TO REVEAL HYPOTHESIS'}</span>
-                </div>
-                <p className={`spoiler-text-content ${spoilerRevealed ? '' : 'spoiler-fuzzed'}`}>
-                  Subterranean root resonance chamber: Ground-penetrating radar from Scout Deepa confirms the primary taproot has grown around a forgotten British-era hollow irrigation cistern, creating a natural 14.2 Hz Helmholtz acoustic resonator.
-                </p>
-              </div>
-
-              <p>
-                Ambient street decibels drop from 68 dB to an eerie 41 dB within four meters of the northern trunk fluting. Leaf samples show no genetic deviation, but the bark exhibits unusual density variegation along longitudinal acoustic corridors.
-              </p>
-
-              {/* Protocol Accordion */}
-              <button
-                type="button"
-                className="protocol-accordion-btn"
-                onClick={() => setProtocolExpanded(!protocolExpanded)}
-              >
-                <span>{protocolExpanded ? '▲' : '▼'}</span>
-                <span>Field Investigation Protocol &amp; Acoustic Readings</span>
-              </button>
-
-              {protocolExpanded && (
-                <div style={{ marginTop: '10px', padding: '12px', background: 'var(--bg-canvas, #FBF9F4)', borderRadius: '4px', fontSize: '12px' }}>
-                  <p style={{ margin: '0 0 6px' }}><strong>Instrument:</strong> Spectroid 64-bit Mobile Spectral Analyzer</p>
-                  <p style={{ margin: '0 0 6px' }}><strong>Peak Fundamental Frequency:</strong> 112.8 Hz (Harmonics at 225.6 Hz, 451.2 Hz)</p>
-                  <p style={{ margin: 0 }}><strong>Decibel Differential:</strong> -27 dB at 3m perimeter</p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Morphology Drift // Then & Now Comparison */}
-          <div className="morphology-comparison-section">
-            <div className="comparison-header-strip">
-              <span>MORPHOLOGY DRIFT // THEN &amp; NOW</span>
-              <span>6.34 MONTHS ELAPSED</span>
-            </div>
-
-            <div className="comparison-cards-grid">
-              <div className="comparison-card">
-                <div className="comp-card-badge-top">ORIGINAL LOG: OCT 2023</div>
-                <div className="comp-card-img-wrap">
-                  <img
-                    src="https://images.unsplash.com/photo-1542273917363-3b1817f69a2d?auto=format&fit=crop&w=400&q=80"
-                    alt="Initial Discovery Phase"
-                    className="comp-card-img"
-                  />
-                  <span className="comp-scout-tag">scout_deepa</span>
-                </div>
-                <div className="comp-card-body">
-                  <h5 className="comp-title">Initial Discovery Phase</h5>
-                  <p className="comp-desc">
-                    Primary vertical root fissure measured 14cm aperture. Tone described as soft hum.
-                  </p>
-                </div>
-              </div>
-
-              <div className="comparison-card">
-                <div className="comp-card-badge-top" style={{ background: '#166534' }}>
-                  VERIFIED CHECK-IN: YESTERDAY
-                </div>
-                <div className="comp-card-img-wrap">
-                  <img
-                    src="https://images.unsplash.com/photo-1513836279014-a89f7a76ae86?auto=format&fit=crop&w=400&q=80"
-                    alt="Secondary Acoustic Check"
-                    className="comp-card-img"
-                  />
-                  <span className="comp-scout-tag">scout_karan_v</span>
-                </div>
-                <div className="comp-card-body">
-                  <h5 className="comp-title">Secondary Acoustic Check</h5>
-                  <p className="comp-desc">
-                    Root aperture expanded to 21cm. Pitch shifted downwards 4 semitones. Growth active.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Scout Dispatches & Logs (Comments) */}
-          <div className="scout-dispatches-section">
-            <div className="dispatches-header-row">
-              <h3 className="dispatches-header-title">
-                Scout Dispatches &amp; Logs ({comments.length + 13})
-              </h3>
-              <span className="dispatches-sort-mono">SORT: FIELD_TRUST</span>
-            </div>
-
-            {/* Comment Input Box */}
-            <form onSubmit={handleAddComment} className="dispatch-input-box">
-              <div className="input-avatar-circle">ES</div>
-              <div className="input-main-wrap">
-                <textarea
-                  className="input-dispatch-textarea"
-                  rows={2}
-                  value={newComment}
-                  onChange={(e) => setNewComment(e.target.value)}
-                  placeholder="Log physical observation, sensory details, or field notes..."
-                />
-                <div className="input-dispatch-footer">
-                  <span className="gps-tag-status">
-                    GPS Tagging active for Malleshwaram Sector
-                  </span>
-                  <button
-                    type="submit"
-                    className="btn-transmit-log"
-                    disabled={submittingComment || !newComment.trim()}
-                  >
-                    {submittingComment ? 'Transmitting...' : 'Transmit Log'}
-                  </button>
-                </div>
-              </div>
             </form>
+          </div>
+        </div>
+      )}
 
-            {/* Threaded comments */}
-            <div className="dispatch-thread-list">
-              {comments.map((comm) => (
-                <div key={comm._id} className="dispatch-item">
-                  <div
-                    className="dispatch-avatar"
-                    onClick={() => navigate(comm.authorId?.username ? `#/user/${comm.authorId.username}` : '#/profile')}
-                    style={{ cursor: 'pointer' }}
-                    title={`View ${comm.authorId?.username || 'Scout'}'s Dossier`}
-                  >
-                    {(comm.authorId?.username || 'SC').substring(0, 2).toUpperCase()}
+      {/* Edit History Modal */}
+      {showHistoryModal && (
+        <div className="modal-backdrop" onClick={() => setShowHistoryModal(false)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: '580px', width: '92vw' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ marginTop: 0 }}>Edit History ({post.editHistory?.length || 0})</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '60vh', overflowY: 'auto' }}>
+              {(post.editHistory || []).map((entry, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    padding: '12px',
+                    borderRadius: '8px',
+                    background: 'var(--bg-subtle, #FAF6F0)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    Revision #{idx + 1} · {entry.editedAt ? new Date(entry.editedAt).toLocaleString() : 'Recorded'}
                   </div>
-                  <div className="dispatch-content">
-                    <div className="dispatch-header">
-                      <span
-                        className="dispatch-author-name"
-                        onClick={() => navigate(comm.authorId?.username ? `#/user/${comm.authorId.username}` : '#/profile')}
-                        style={{ cursor: 'pointer', textDecoration: 'underline' }}
-                        title={`View ${comm.authorId?.username || 'Scout'}'s Dossier`}
-                      >
-                        {comm.authorId?.username}
-                      </span>
-                      {comm.badge && (
-                        <span className="badge-solve-smoke">{comm.badge}</span>
-                      )}
-                      <span className="dispatch-time">
-                        {new Date(comm.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                    <p className="dispatch-text">{comm.body}</p>
-                    <div className="dispatch-actions-bar">
-                      <button type="button" className="dispatch-action-btn">
-                        👍 {comm.likesCount || 10}
-                      </button>
-                      <button type="button" className="dispatch-action-btn">
-                        Reply
-                      </button>
-                      {comm.location && <span>{comm.location}</span>}
-                    </div>
-
-                    {/* Replies */}
-                    {comm.replies && comm.replies.length > 0 && (
-                      <div className="dispatch-replies-nest">
-                        {comm.replies.map((rep) => (
-                          <div key={rep._id} className="dispatch-item">
-                            <div
-                              className="dispatch-avatar"
-                              style={{ background: '#2563EB', cursor: 'pointer' }}
-                              onClick={() => navigate(rep.authorId?.username ? `#/user/${rep.authorId.username}` : '#/profile')}
-                              title={`View ${rep.authorId?.username || 'Scout'}'s Dossier`}
-                            >
-                              {(rep.authorId?.username || 'SC').substring(0, 2).toUpperCase()}
-                            </div>
-                            <div className="dispatch-content">
-                              <div className="dispatch-header">
-                                <span
-                                  className="dispatch-author-name"
-                                  onClick={() => navigate(rep.authorId?.username ? `#/user/${rep.authorId.username}` : '#/profile')}
-                                  style={{ cursor: 'pointer', textDecoration: 'underline' }}
-                                  title={`View ${rep.authorId?.username || 'Scout'}'s Dossier`}
-                                >
-                                  {rep.authorId?.username}
-                                </span>
-                                {rep.badge && (
-                                  <span className="badge-solve-smoke" style={{ background: '#DBEAFE', color: '#1E40AF' }}>
-                                    {rep.badge}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="dispatch-text">{rep.body}</p>
-                              <div className="dispatch-actions-bar">
-                                <button type="button" className="dispatch-action-btn">
-                                  👍 {rep.likesCount || 3}
-                                </button>
-                                <button type="button" className="dispatch-action-btn">
-                                  Reply
-                                </button>
-                              </div>
-
-                              {/* Nested Sub-replies */}
-                              {rep.replies && rep.replies.length > 0 && (
-                                <div className="dispatch-replies-nest">
-                                  {rep.replies.map((subrep) => (
-                                    <div key={subrep._id} className="dispatch-item">
-                                      <div className="dispatch-avatar" style={{ background: '#B83818' }}>
-                                        SD
-                                      </div>
-                                      <div className="dispatch-content">
-                                        <div className="dispatch-header">
-                                          <span className="dispatch-author-name">{subrep.authorId?.username}</span>
-                                          <span className="badge-solve-smoke" style={{ background: 'var(--badge-gold-bg)', color: 'var(--badge-gold-text)', border: '1px solid var(--badge-gold-border)' }}>
-                                            {subrep.badge}
-                                          </span>
-                                        </div>
-                                        <p className="dispatch-text">{subrep.body}</p>
-                                        <div className="dispatch-actions-bar">
-                                          <button type="button" className="dispatch-action-btn">
-                                            👍 {subrep.likesCount || 4}
-                                          </button>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  <div style={{ fontWeight: 700, marginBottom: '4px' }}>{entry.title}</div>
+                  <RichText content={entry.body || ''} />
                 </div>
               ))}
             </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '14px' }}>
+              <button type="button" className="btn-secondary" onClick={() => setShowHistoryModal(false)}>
+                Close
+              </button>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Right Column (35%) */}
-        <div className="detail-right-col">
-          {/* Card 1: ODDOMETER ENGINE V2 */}
-          <div className="oddometer-engine-card">
-            <div className="engine-header-row">
-              <span>ODDOMETER ENGINE V2</span>
-              <span className="engine-tier-tag">CITY TIER (50-89)</span>
-            </div>
-
-            <div className="engine-gauge-wrap">
-              <svg viewBox="0 0 160 90" className="engine-gauge-svg">
-                {/* Arc Track */}
-                <path
-                  d="M 15 80 A 65 65 0 0 1 145 80"
-                  fill="none"
-                  stroke="#E4E4E7"
-                  strokeWidth="8"
-                  strokeLinecap="round"
-                />
-                {/* Active Arc */}
-                <path
-                  d="M 15 80 A 65 65 0 0 1 145 80"
-                  fill="none"
-                  stroke="#B83818"
-                  strokeWidth="8"
-                  strokeDasharray="204"
-                  strokeDashoffset={204 - (204 * (score / 100))}
-                  strokeLinecap="round"
-                />
-                {/* Gauge Needle pointing to score */}
-                <g transform={`rotate(${((score / 100) * 180) - 90}, 80, 80)`}>
-                  <line x1="80" y1="80" x2="80" y2="25" stroke="var(--text-primary)" strokeWidth="2.5" />
-                  <circle cx="80" cy="80" r="5" fill="#B83818" />
-                </g>
-              </svg>
-
-              <div className="engine-score-center">
-                <span className="engine-score-num">{score}</span>
-                <span className="engine-score-label">HIGH ODDOUSNESS</span>
-              </div>
-            </div>
-
-            <div className="engine-stats-grid">
-              <div className="engine-stat-item">
-                <span>♡ Likes</span>
-                <strong>25</strong>
-              </div>
-              <div className="engine-stat-item">
-                <span>⚡ Visits</span>
-                <strong>3</strong>
-              </div>
-              <div className="engine-stat-item">
-                <span>☺ Reacts</span>
-                <strong>4</strong>
-              </div>
-              <div className="engine-stat-item">
-                <span>💬 Comments</span>
-                <strong>6</strong>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 2: SCOUT IMPRESSIONS */}
-          <div className="scout-impressions-card">
-            <div className="impressions-header-row">
-              <span className="impressions-title">SCOUT IMPRESSIONS</span>
-              <span className="impressions-sub">SELECT IMPACT</span>
-            </div>
-
-            <div className="impressions-buttons-row">
-              <button
-                type="button"
-                className={`impression-btn ${selectedImpression === 'blown' ? 'active' : ''}`}
-                onClick={() => handleImpressionClick('blown')}
-              >
-                <span className="impression-emoji">🤯</span>
-                <span className="impression-label">Blown 14</span>
-              </button>
-
-              <button
-                type="button"
-                className={`impression-btn ${selectedImpression === 'eyebrow' ? 'active' : ''}`}
-                onClick={() => handleImpressionClick('eyebrow')}
-              >
-                <span className="impression-emoji">🤨</span>
-                <span className="impression-label">Eyebrow 8</span>
-              </button>
-
-              <button
-                type="button"
-                className={`impression-btn ${selectedImpression === 'eerie' ? 'active' : ''}`}
-                onClick={() => handleImpressionClick('eerie')}
-              >
-                <span className="impression-emoji">🧿</span>
-                <span className="impression-label">Eerie 5</span>
-              </button>
-
-              <button
-                type="button"
-                className={`impression-btn ${selectedImpression === 'legend' ? 'active' : ''}`}
-                onClick={() => handleImpressionClick('legend')}
-              >
-                <span className="impression-emoji">🏆</span>
-                <span className="impression-label">Legend 12</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Card 3: PROXIMITY RADAR: ENGAGED */}
-          <div className="proximity-radar-card">
-            <div className="radar-header-row">
-              <span className="radar-header-title">
-                <span style={{ color: '#16A34A' }}>●</span> PROXIMITY RADAR: ENGAGED
-              </span>
-              <span className="badge-range-confirmed">RANGE CONFIRMED</span>
-            </div>
-
-            <div className="beacon-hdop-subline">
-              <span>Live Geodetic Beacon:</span>
-              <span style={{ fontFamily: 'var(--font-mono, monospace)', fontWeight: 700 }}>HDOP: 0.88</span>
-            </div>
-
-            <h3 className="radar-distance-title">Current Distance: 42m</h3>
-
-            <div className="radar-progress-bar-wrap">
-              <div className="radar-progress-fill" />
-            </div>
-
-            <div className="radar-threshold-sub">
-              Within 50m Verification Radius (Threshold Met)
-            </div>
-
-            <button
-              type="button"
-              className="btn-checkin-scout"
-              onClick={handleCheckin}
-            >
-              {checkinSuccess ? '✓ Visit Logged to Scout Dossier!' : '✓ Check In & Claim Scout Badge'}
-            </button>
-
-            <div className="solar-night-advisory">
-              ☀️ <strong>Solar Night Advisory:</strong> Malleshwaram temple perimeter gates lock at 22:00 IST. Resonance scouting recommended during 19:15 dusk cross-breezes.
-            </div>
-          </div>
-
-          {/* Card 4: GEOSPATIAL OBFUSCATION */}
-          <div className="geospatial-privacy-card">
-            <div className="geospatial-header-row">
-              <span>GEOSPATIAL OBFUSCATION</span>
-              <span>🔒</span>
-            </div>
-
-            <h4 className="geospatial-title">Sector Privacy Shield</h4>
-
-            <div className="mini-map-preview-wrap">
-              <OddspotMap
-                posts={[post]}
-                height="120px"
-              />
-              <span className="badge-fuzzed-active">
-                {isGpsRevealed ? 'Exact Coordinates Unlocked' : '400m Fuzzed Radius Active'}
-              </span>
-            </div>
-
-            <p className="geospatial-desc">
-              High precision coordinates are obscured by default to protect spot from lost integrity against non-scout crowds.
-            </p>
-
-            <button
-              type="button"
-              className="btn-reveal-gps"
-              onClick={() => setIsGpsRevealed(!isGpsRevealed)}
-            >
-              <span>{isGpsRevealed ? '🔒 Hide Exact GPS' : '🔓 Reveal Exact GPS'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      {/* Report Modal */}
+      {showReportModal && (
+        <ReportModal
+          postId={post._id}
+          postTitle={post.title}
+          isAuthor={isAuthor}
+          user={user}
+          navigate={navigate}
+          onClose={() => setShowReportModal(false)}
+          onReportSuccess={(res) => {
+            if (res?.autoFuzzed) {
+              setPost((prev) => (prev ? { ...prev, hideExact: true } : prev));
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
+
+export default PostDetail;

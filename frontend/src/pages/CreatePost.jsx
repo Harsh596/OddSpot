@@ -52,11 +52,26 @@ export function CreatePost({ navigate }) {
   const [hideExact, setHideExact] = useState(false);
   const [warnings, setWarnings] = useState([]);
 
+  // Community tagging state (campus chapters / local circles)
+  const [communities, setCommunities] = useState([]);
+  const [selectedCommunityId, setSelectedCommunityId] = useState('');
+  const [targetCommunitySlug, setTargetCommunitySlug] = useState(() => {
+    try {
+      const hash = window.location.hash || '';
+      const qIdx = hash.indexOf('?');
+      if (qIdx === -1) return '';
+      return new URLSearchParams(hash.slice(qIdx + 1)).get('community') || '';
+    } catch {
+      return '';
+    }
+  });
+
   // Image validation status and upload popover state
   const [imageStatus, setImageStatus] = useState({}); // { [index]: 'loading' | 'valid' | 'error' }
   const [activeUploadIndex, setActiveUploadIndex] = useState(null);
   const [showAllowlistModal, setShowAllowlistModal] = useState(false);
   const [targetImageIndex, setTargetImageIndex] = useState(0);
+  const fileInputRef = useRef(null);
 
   const [geoLoading, setGeoLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -64,6 +79,40 @@ export function CreatePost({ navigate }) {
   const [hasDraft, setHasDraft] = useState(false);
 
   const initialLoadedRef = useRef(false);
+
+  // Load nearby communities and match ?community=slug query param if present
+  useEffect(() => {
+    let active = true;
+    async function loadCommunities() {
+      try {
+        const res = await api.getNearbyCommunities({ limit: 50 });
+        let list = res?.communities || [];
+        if (targetCommunitySlug && !list.some((c) => c.slug === targetCommunitySlug)) {
+          try {
+            const single = await api.getCommunity(targetCommunitySlug);
+            const commObj = single?.community || single;
+            if (commObj?._id) list = [commObj, ...list];
+          } catch {
+            // ignore missing community slug
+          }
+        }
+        if (!active) return;
+        setCommunities(list);
+        if (targetCommunitySlug) {
+          const matched = list.find((c) => c.slug === targetCommunitySlug);
+          if (matched?._id || matched?.id) {
+            setSelectedCommunityId(String(matched._id || matched.id));
+          }
+        }
+      } catch {
+        // non-blocking community list
+      }
+    }
+    loadCommunities();
+    return () => {
+      active = false;
+    };
+  }, [targetCommunitySlug]);
 
   // 1. Load draft on mount
   useEffect(() => {
@@ -79,6 +128,7 @@ export function CreatePost({ navigate }) {
         if (draft.country) setCountry(draft.country);
         if (draft.tags) setTags(draft.tags);
         if (draft.hideExact !== undefined) setHideExact(draft.hideExact);
+        if (draft.communityId && !targetCommunitySlug) setSelectedCommunityId(draft.communityId);
         if (!draft.hideExact) {
           if (draft.latitude) setLatitude(draft.latitude);
           if (draft.longitude) setLongitude(draft.longitude);
@@ -96,7 +146,7 @@ export function CreatePost({ navigate }) {
     } finally {
       initialLoadedRef.current = true;
     }
-  }, []);
+  }, [targetCommunitySlug]);
 
   // 2. Autosave draft on form changes (excluding GPS when hideExact is true)
   useEffect(() => {
@@ -113,6 +163,7 @@ export function CreatePost({ navigate }) {
       hideExact,
       warnings,
       images,
+      communityId: selectedCommunityId,
       // Privacy rule: Exclude GPS when hideExact is checked
       latitude: hideExact ? '' : latitude,
       longitude: hideExact ? '' : longitude,
@@ -137,6 +188,7 @@ export function CreatePost({ navigate }) {
     hideExact,
     warnings,
     images,
+    selectedCommunityId,
   ]);
 
   const handleClearDraft = () => {
@@ -154,6 +206,8 @@ export function CreatePost({ navigate }) {
       setTags('');
       setHideExact(false);
       setWarnings([]);
+      setSelectedCommunityId('');
+      setTargetCommunitySlug('');
       setHasDraft(false);
       setError('');
       setImageStatus({});
@@ -225,18 +279,63 @@ export function CreatePost({ navigate }) {
     }
   };
 
-  // Upload Sign Flow with 501 Allowlist Popover fallback
-  const handleUploadClick = async (idx) => {
+  // Trigger hidden native file input; handleFileChange signs with backend and falls back cleanly
+  const handleUploadClick = (idx) => {
     setTargetImageIndex(idx);
-    setActiveUploadIndex(idx);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    } else {
+      setShowAllowlistModal(true);
+    }
+  };
+
+  const handleFileInputChange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    setActiveUploadIndex(targetImageIndex);
+    setError('');
     try {
-      await api.signUpload({
-        filename: `scout-photo-${Date.now()}.jpg`,
-        contentType: 'image/jpeg',
-      });
-      // In production cloud mode this returns pre-signed url
+      const nextImages = [...images];
+      let writeIdx = targetImageIndex;
+
+      for (const file of files) {
+        if (writeIdx >= 6) break;
+        const mimeType = file.type || 'image/jpeg';
+        const sizeBytes = file.size || 1024;
+        const signed = await api.signUpload({
+          mimeType,
+          sizeBytes,
+          purpose: 'post_image',
+        });
+
+        const uploadUrl = signed?.uploadUrl || signed?.signedUrl;
+        const publicUrl = signed?.publicUrl || signed?.fileUrl || signed?.url;
+        if (!uploadUrl || !publicUrl) {
+          throw new Error('Upload provider not configured');
+        }
+
+        const putRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': mimeType },
+          body: file,
+        });
+        if (!putRes.ok) {
+          throw new Error(`Upload failed (${putRes.status})`);
+        }
+
+        if (writeIdx < nextImages.length) {
+          nextImages[writeIdx] = publicUrl;
+        } else {
+          nextImages.push(publicUrl);
+        }
+        writeIdx++;
+      }
+
+      setImages(nextImages.slice(0, 6));
     } catch {
-      // 501 UPLOAD_PROVIDER_DISABLED or test mode: show allowlist popover
+      // Direct cloud uploads disabled/unconfigured (501/503) -> offer HTTPS allowlist picker
       setShowAllowlistModal(true);
     } finally {
       setActiveUploadIndex(null);
@@ -327,6 +426,7 @@ export function CreatePost({ navigate }) {
         tags: cleanTags,
         warnings,
         hideExact,
+        communityId: selectedCommunityId || undefined,
       });
 
       // Clear draft upon successful publication
@@ -500,66 +600,72 @@ export function CreatePost({ navigate }) {
             </button>
           </div>
 
-          {/* Fuzzed Circle & Pin Preview Map */}
-          {hasValidCoords && (
+          {/* Interactive Map Picker (click map to drop spot coordinates) */}
+          <div
+            className="coords-map-preview-card"
+            style={{
+              marginTop: '16px',
+              borderRadius: 'var(--radius-md, 10px)',
+              overflow: 'hidden',
+              border: '1px solid var(--border-subtle, #E4E4E7)',
+              background: 'var(--bg-surface, #FFFFFF)',
+              boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)',
+            }}
+          >
             <div
-              className="coords-map-preview-card"
               style={{
-                marginTop: '16px',
-                borderRadius: 'var(--radius-md, 10px)',
-                overflow: 'hidden',
-                border: '1px solid var(--border-subtle, #E4E4E7)',
-                background: 'var(--bg-surface, #FFFFFF)',
-                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                background: 'var(--advisory-bg, #FFF7ED)',
+                borderBottom: '1px solid var(--advisory-border, #FED7AA)',
+                fontSize: '12px',
+                fontWeight: 700,
+                color: 'var(--advisory-text, #9A3412)',
               }}
             >
-              <div
+              <span>🗺️ Interactive Pin Picker (Click map to place coordinates)</span>
+              <span
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '10px 14px',
-                  background: 'var(--advisory-bg, #FFF7ED)',
-                  borderBottom: '1px solid var(--advisory-border, #FED7AA)',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  color: 'var(--advisory-text, #9A3412)',
+                  fontFamily: "'JetBrains Mono', var(--font-mono, monospace)",
+                  fontSize: '11px',
+                  padding: '3px 8px',
+                  borderRadius: '4px',
+                  background: hideExact ? 'var(--badge-gold-bg, #FEF3C7)' : 'var(--badge-green-bg, #DCFCE7)',
+                  color: hideExact ? 'var(--badge-gold-text, #92400E)' : 'var(--badge-green-text, #166534)',
+                  border: `1px solid ${hideExact ? 'var(--badge-gold-border, #F59E0B)' : 'var(--badge-green-border, #86EFAC)'}`,
                 }}
               >
-                <span>🗺️ Live Geospatial Verification Preview</span>
-                <span
-                  style={{
-                    fontFamily: "'JetBrains Mono', var(--font-mono, monospace)",
-                    fontSize: '11px',
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    background: hideExact ? 'var(--badge-gold-bg, #FEF3C7)' : 'var(--badge-green-bg, #DCFCE7)',
-                    color: hideExact ? 'var(--badge-gold-text, #92400E)' : 'var(--badge-green-text, #166534)',
-                    border: `1px solid ${hideExact ? 'var(--badge-gold-border, #F59E0B)' : 'var(--badge-green-border, #86EFAC)'}`,
-                  }}
-                >
-                  {hideExact ? '🔒 400m Privacy Circle' : '📍 Exact Pin'}
-                </span>
-              </div>
-              <div style={{ height: '200px', width: '100%' }}>
-                <OddspotMap
-                  posts={[
-                    {
-                      _id: 'draft-preview',
-                      title: title || 'Draft Spot Location',
-                      location: { coordinates: [lngNum, latNum] },
-                      hideExact,
-                      tier: 'city',
-                      place: { city, state, country },
-                    },
-                  ]}
-                  center={[latNum, lngNum]}
-                  zoom={14}
-                  style={{ height: '200px', width: '100%' }}
-                />
-              </div>
+                {hideExact ? '🔒 400m Privacy Circle' : hasValidCoords ? '📍 Exact Pin' : '🖱️ Click Map'}
+              </span>
             </div>
-          )}
+            <div style={{ height: '220px', width: '100%' }}>
+              <OddspotMap
+                posts={
+                  hasValidCoords
+                    ? [
+                        {
+                          _id: 'draft-preview',
+                          title: title || 'Draft Spot Location',
+                          location: { coordinates: [lngNum, latNum] },
+                          hideExact,
+                          tier: 'city',
+                          place: { city, state, country },
+                        },
+                      ]
+                    : []
+                }
+                center={hasValidCoords ? [latNum, lngNum] : [12.9716, 77.5946]}
+                zoom={hasValidCoords ? 15 : 13}
+                onMapClick={({ lat, lng }) => {
+                  setLatitude(Number(lat).toFixed(6));
+                  setLongitude(Number(lng).toFixed(6));
+                }}
+                style={{ height: '220px', width: '100%' }}
+              />
+            </div>
+          </div>
         </div>
 
         <div className="form-section">
@@ -617,8 +723,17 @@ export function CreatePost({ navigate }) {
         <div className="form-section">
           <h3>Photo URLs (HTTPS only, max 6)</h3>
           <p className="field-note">
-            Paste direct HTTPS image links (e.g. Unsplash, Wikimedia, Imgur, Cloudinary). Live previews and validation badges update instantly.
+            Upload from device or paste direct HTTPS image links (e.g. Unsplash, Wikimedia, Imgur, Cloudinary).
           </p>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            onChange={handleFileInputChange}
+            style={{ display: 'none' }}
+          />
 
           <div className="image-inputs-list" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {images.map((imgUrl, idx) => {
@@ -762,6 +877,30 @@ export function CreatePost({ navigate }) {
             </button>
           )}
         </div>
+
+        <label>
+          Campus / Local Community Chapter (Optional)
+          <select
+            value={selectedCommunityId}
+            onChange={(e) => setSelectedCommunityId(e.target.value)}
+            style={{
+              width: '100%',
+              minHeight: '42px',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: '1px solid var(--border-subtle, #E4E4E7)',
+              background: 'var(--bg-surface, #FFFFFF)',
+              color: 'var(--text-primary, #18181B)',
+            }}
+          >
+            <option value="">No specific chapter (General local feed)</option>
+            {communities.map((c) => (
+              <option key={c._id || c.id || c.slug} value={String(c._id || c.id)}>
+                {c.name} ({c.scope || 'city'})
+              </option>
+            ))}
+          </select>
+        </label>
 
         <label>
           Tags

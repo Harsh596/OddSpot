@@ -73,6 +73,22 @@ const reactLimiter = createRateLimiter({
   message: 'Too many reactions submitted, please slow down',
 });
 
+const revealLimiter = createRateLimiter({
+  prefix: 'reveal',
+  windowMs: 15 * 60 * 1000, // 15 mins
+  max: () => getWriteRateLimitMax(15),
+  scaleByTrust: true,
+  message: 'Too many location reveal attempts, please slow down',
+});
+
+const visitLimiter = createRateLimiter({
+  prefix: 'visit',
+  windowMs: 15 * 60 * 1000, // 15 mins
+  max: () => getWriteRateLimitMax(30),
+  scaleByTrust: true,
+  message: 'Too many check-in submissions, please slow down',
+});
+
 module.exports = {
   getAuthRateLimitMax,
   getWriteRateLimitMax,
@@ -83,6 +99,8 @@ module.exports = {
   reportLimiter,
   uploadSignLimiter,
   reactLimiter,
+  revealLimiter,
+  visitLimiter,
   createRateLimiter,
 };
 

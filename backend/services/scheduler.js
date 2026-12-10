@@ -80,22 +80,31 @@ async function reconcileCountersJob(options = {}) {
 async function refreshHotScoresJob(options = {}) {
   return runWithJobLock('refresh-hot-scores', async () => {
     const Post = require('../models/Post');
+    const { calculateHotScore } = require('./meter');
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const posts = await Post.find({
       removed: { $ne: true },
       createdAt: { $gte: thirtyDaysAgo },
-    });
+    })
+      .select('meter.score createdAt')
+      .lean();
 
-    let updatedCount = 0;
-    const now = Date.now();
-    for (const post of posts) {
-      const ageHours = (now - new Date(post.createdAt).getTime()) / (1000 * 60 * 60);
-      const score = post.meter?.score || 0;
-      const hotScore = Number((score / Math.pow(ageHours + 2, 1.5)).toFixed(6));
-      await Post.updateOne({ _id: post._id }, { $set: { hotScore } });
-      updatedCount++;
+    const bulkOps = posts.map((post) => ({
+      updateOne: {
+        filter: { _id: post._id },
+        update: {
+          $set: {
+            hotScore: calculateHotScore(post.meter?.score || 0, post.createdAt),
+          },
+        },
+      },
+    }));
+
+    if (bulkOps.length > 0) {
+      await Post.bulkWrite(bulkOps);
     }
-    return { postsInspected: posts.length, updatedCount };
+
+    return { postsInspected: posts.length, updatedCount: bulkOps.length };
   }, options);
 }
 
@@ -124,7 +133,7 @@ async function cleanupExpiredRecordsJob(options = {}) {
 
 let schedulerTimer = null;
 
-function startBackgroundScheduler({ intervalMs = 60000 } = {}) {
+function startBackgroundScheduler({ intervalMs = 21600000 } = {}) {
   if (schedulerTimer) return;
 
   const runAllJobs = async () => {

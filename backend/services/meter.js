@@ -14,6 +14,10 @@ function computeScore(m) {
   );
 }
 
+const countryThresholdCache = new Map();
+const COUNTRY_THRESHOLD_TTL_MS = 5 * 60 * 1000;
+const MAX_COUNTRY_THRESHOLD_CACHE = 200;
+
 function getCountryThreshold(countryCode) {
   if (process.env.METER_COUNTRY_THRESHOLD) {
     return Number(process.env.METER_COUNTRY_THRESHOLD);
@@ -24,22 +28,43 @@ function getCountryThreshold(countryCode) {
   }
 
   return (async () => {
+    const cacheKey = String(countryCode).trim().toUpperCase();
+    const useCache = process.env.NODE_ENV !== 'test';
+    if (useCache) {
+      const cached = countryThresholdCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < COUNTRY_THRESHOLD_TTL_MS) {
+        return cached.val;
+      }
+    }
+
     const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
     const posts = await Post.find({
       'place.countryCode': countryCode,
       removed: { $ne: true },
       createdAt: { $gte: fourteenDaysAgo },
-    }).select('meter.score');
+    })
+      .select('meter.score')
+      .lean();
 
+    let threshold;
     if (!posts || posts.length === 0) {
-      return cfg.thresholds?.country ?? 50;
+      threshold = cfg.thresholds?.country ?? 50;
+    } else {
+      const scores = posts.map((p) => p.meter?.score || 0).sort((a, b) => a - b);
+      const p80Index = Math.min(scores.length - 1, Math.floor(scores.length * 0.8));
+      const p80 = scores[p80Index];
+      threshold = Math.min(500, Math.max(50, Math.round(p80 || 50)));
     }
 
-    const scores = posts.map((p) => p.meter?.score || 0).sort((a, b) => a - b);
-    const p80Index = Math.min(scores.length - 1, Math.floor(scores.length * 0.8));
-    const p80 = scores[p80Index];
+    if (useCache) {
+      if (countryThresholdCache.size >= MAX_COUNTRY_THRESHOLD_CACHE && !countryThresholdCache.has(cacheKey)) {
+        const oldestKey = countryThresholdCache.keys().next().value;
+        if (oldestKey !== undefined) countryThresholdCache.delete(oldestKey);
+      }
+      countryThresholdCache.set(cacheKey, { val: threshold, ts: Date.now() });
+    }
 
-    return Math.min(500, Math.max(50, Math.round(p80 || 50)));
+    return threshold;
   })();
 }
 
@@ -70,6 +95,7 @@ function calculateHotScore(score = 0, createdAt = new Date()) {
 
 // Interaction velocity tracking per post: Map<postIdString, Array<{ userId, timestamp }>>
 const postInteractions = new Map();
+const MAX_POST_INTERACTIONS = 2000;
 
 function trackInteraction(postId, userId) {
   if (!postId) return { isSurge: false, count: 0, uniqueUsers: 0 };
@@ -79,6 +105,12 @@ function trackInteraction(postId, userId) {
 
   const history = (postInteractions.get(key) || []).filter((item) => now - item.timestamp < windowMs);
   history.push({ userId: userId ? userId.toString() : 'anon', timestamp: now });
+  if (postInteractions.size >= MAX_POST_INTERACTIONS && !postInteractions.has(key)) {
+    const oldestKey = postInteractions.keys().next().value;
+    if (oldestKey !== undefined) {
+      postInteractions.delete(oldestKey);
+    }
+  }
   postInteractions.set(key, history);
 
   const uniqueUsers = new Set(history.map((h) => h.userId));
@@ -98,6 +130,21 @@ function resetVelocityTracking(postId) {
 // Atomically bump counters, recalculate score, and update tier in a single update pipeline.
 // Supports passing an active Mongoose session for multi-document transaction atomicity.
 async function applyDelta(postId, deltaInput, session = null, options = {}) {
+  if (options?.shadowBanned === true) {
+    const q = Post.findById(postId).select('meter tier hotScore velocityFrozen').lean();
+    if (session) q.session(session);
+    const current = await q;
+    if (!current) return null;
+    return {
+      score: current.meter?.score ?? 0,
+      tieredUp: false,
+      meter: current.meter || {},
+      tier: current.tier || 'city',
+      hotScore: current.hotScore ?? 0,
+      velocityFrozen: Boolean(current.velocityFrozen),
+    };
+  }
+
   const delta = { ...deltaInput };
   if (delta.comments !== undefined && delta.commenters === undefined) {
     delta.commenters = delta.comments;
@@ -129,7 +176,8 @@ async function applyDelta(postId, deltaInput, session = null, options = {}) {
     ],
   };
 
-  const effectiveScoreExpr = freezeScoreOpt
+  const freezeNow = freezeScoreOpt || velocityStatus.isSurge;
+  const effectiveScoreExpr = freezeNow
     ? { $ifNull: ['$meter.score', 0] }
     : {
         $cond: {
@@ -144,7 +192,7 @@ async function applyDelta(postId, deltaInput, session = null, options = {}) {
     : cfg.thresholds.country;
 
   if (!process.env.METER_COUNTRY_THRESHOLD) {
-    const postDoc = await Post.findById(postId).select('place.countryCode').session(session);
+    const postDoc = await Post.findById(postId).select('place.countryCode').session(session).lean();
     if (postDoc?.place?.countryCode) {
       countryThreshold = await getCountryThreshold(postDoc.place.countryCode);
     }
@@ -168,26 +216,23 @@ async function applyDelta(postId, deltaInput, session = null, options = {}) {
   const updateOpts = { returnDocument: 'before' };
   if (session) updateOpts.session = session;
 
+  const firstSetStage = { lastEngagedAt: new Date(), ...counterUpdates };
+  if (velocityStatus.isSurge) {
+    firstSetStage.velocityFrozen = true;
+    firstSetStage.underReview = true;
+  }
+
   // Single atomic aggregation pipeline update returning document BEFORE modification
   const postBefore = await Post.findOneAndUpdate(
     { _id: postId },
     [
-      { $set: { lastEngagedAt: new Date(), ...counterUpdates } },
+      { $set: firstSetStage },
       { $set: { 'meter.score': effectiveScoreExpr } },
       { $set: { tier: tierExpr } },
     ],
     updateOpts
   );
   if (!postBefore) return null;
-
-  // If newly triggered surge from 10 Sybil accounts, flag post as velocityFrozen and underReview
-  if (velocityStatus.isSurge && !postBefore.velocityFrozen) {
-    await Post.updateOne(
-      { _id: postId },
-      { $set: { velocityFrozen: true, underReview: true } },
-      updateOpts.session ? { session: updateOpts.session } : {}
-    );
-  }
 
   const isFrozen = postBefore.velocityFrozen || velocityStatus.isSurge || freezeScoreOpt;
   const newMeter = {

@@ -143,7 +143,7 @@ export async function apiRequest(endpoint, options = {}) {
       throw parseResponseError(401, errData);
     }
 
-    // If refresh is already in-flight, queue this request
+    // If refresh is already in-flight in this tab, queue this request
     if (isRefreshing) {
       return new Promise((resolve, reject) => {
         subscribeTokenRefresh((refreshErr, newToken) => {
@@ -159,21 +159,23 @@ export async function apiRequest(endpoint, options = {}) {
       });
     }
 
-    // Initiate single-flight refresh
+    // Initiate single-flight refresh guarded across tabs via Web Locks when available
     isRefreshing = true;
-    const currentRefreshToken = getRefreshToken();
+    const failedToken = token;
 
-    if (!currentRefreshToken) {
-      isRefreshing = false;
-      clearTokens();
-      if (onUnauthorizedCallback) {
-        onUnauthorizedCallback();
+    const executeLockedRefresh = async () => {
+      // Check if another tab already rotated tokens while we waited for the lock
+      const latestAccessToken = getAccessToken();
+      if (latestAccessToken && failedToken && latestAccessToken !== failedToken) {
+        return latestAccessToken;
       }
-      const errData = await response.json().catch(() => ({}));
-      throw parseResponseError(401, errData);
-    }
 
-    try {
+      const currentRefreshToken = getRefreshToken();
+      if (!currentRefreshToken) {
+        const errData = await response.json().catch(() => ({}));
+        throw parseResponseError(401, errData);
+      }
+
       const refreshResponse = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -182,13 +184,7 @@ export async function apiRequest(endpoint, options = {}) {
 
       if (!refreshResponse.ok) {
         const refreshErrData = await refreshResponse.json().catch(() => ({}));
-        clearTokens();
-        const refreshErr = parseResponseError(refreshResponse.status, refreshErrData);
-        onRefreshed(refreshErr, null);
-        if (onUnauthorizedCallback) {
-          onUnauthorizedCallback();
-        }
-        throw refreshErr;
+        throw parseResponseError(refreshResponse.status, refreshErrData);
       }
 
       const refreshData = await refreshResponse.json();
@@ -200,6 +196,17 @@ export async function apiRequest(endpoint, options = {}) {
         refreshToken: newRefreshToken,
         user: refreshData.user,
       });
+
+      return newAccessToken;
+    };
+
+    try {
+      const newAccessToken =
+        typeof navigator !== 'undefined' &&
+        navigator.locks &&
+        typeof navigator.locks.request === 'function'
+          ? await navigator.locks.request('oddspot-token-refresh', executeLockedRefresh)
+          : await executeLockedRefresh();
 
       onRefreshed(null, newAccessToken);
 
@@ -418,15 +425,23 @@ export const api = {
     }),
 
   // Regional Feeds
-  getHomeFeed: async ({ sort = 'hot', limit = 20, countryCode = 'IN' } = {}) => {
+  getHomeFeed: async ({ cursor, sort = 'hot', limit = 20, countryCode = 'IN', lat, lng } = {}) => {
     try {
       const params = new URLSearchParams();
+      if (cursor) params.append('cursor', cursor);
       if (sort) params.append('sort', sort);
       if (limit) params.append('limit', limit);
+      if (lat !== undefined && lat !== null) params.append('lat', lat);
+      if (lng !== undefined && lng !== null) params.append('lng', lng);
       return await apiRequest(`/feed/home?${params.toString()}`);
     } catch {
       // Graceful fallback to country feed
-      return await api.getCountryFeed({ countryCode, sort, limit });
+      return await api.getCountryFeed({
+        countryCode,
+        sort: sort === 'distance' ? 'hot' : sort,
+        limit,
+        cursor,
+      });
     }
   },
   getCityFeed: ({ city, cityKey, country, countryCode, sort = 'hot', limit = 20, cursor } = {}) => {
@@ -449,10 +464,11 @@ export const api = {
     if (cursor) params.append('cursor', cursor);
     return apiRequest(`/feed/country?${params.toString()}`);
   },
-  getRandomFeed: ({ country, countryCode } = {}) => {
+  getRandomFeed: ({ country, countryCode, limit } = {}) => {
     const params = new URLSearchParams();
     if (countryCode) params.append('countryCode', countryCode);
     else if (country) params.append('country', country);
+    if (limit) params.append('limit', limit);
     const query = params.toString() ? `?${params.toString()}` : '';
     return apiRequest(`/feed/random${query}`);
   },
@@ -489,6 +505,7 @@ export const api = {
   exportMyData: () => apiRequest('/users/me/export'),
 
   // Notifications
+  getUnreadNotificationCount: () => apiRequest('/notifications/unread-count'),
   getNotifications: ({ cursor, limit = 20, unreadOnly } = {}) => {
     const params = new URLSearchParams();
     if (cursor) params.append('cursor', cursor);

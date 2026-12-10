@@ -55,6 +55,18 @@ function verifyAccessToken(token) {
 }
 
 const compromisedFamilies = new Set();
+const MAX_COMPROMISED_FAMILIES = 2000;
+
+function markFamilyCompromised(familyId) {
+  if (!familyId) return;
+  if (compromisedFamilies.size >= MAX_COMPROMISED_FAMILIES && !compromisedFamilies.has(familyId)) {
+    const oldest = compromisedFamilies.values().next().value;
+    if (oldest !== undefined) {
+      compromisedFamilies.delete(oldest);
+    }
+  }
+  compromisedFamilies.add(familyId);
+}
 
 // Generates a hashed rotating refresh token record in the database
 async function issueRefreshToken(userId, familyId = null) {
@@ -98,7 +110,7 @@ async function rotateRefreshToken(rawToken) {
   if (!existing) {
     const found = await RefreshToken.findOne({ tokenHash });
     if (found && (found.revoked || found.replacedBy)) {
-      compromisedFamilies.add(found.familyId);
+      markFamilyCompromised(found.familyId);
       await RefreshToken.updateMany(
         { familyId: found.familyId },
         { $set: { revoked: true, revokedAt: new Date() } }

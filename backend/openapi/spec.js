@@ -675,6 +675,23 @@ function buildOpenApiSpec() {
           },
         },
       },
+      '/feed/home': {
+        get: {
+          summary: 'Retrieve personalized home feed or evaluated FeedRuleBuilder query',
+          tags: ['Feeds'],
+          parameters: [
+            { in: 'query', name: 'sort', schema: { type: 'string', enum: ['hot', 'new', 'top', 'distance'], default: 'hot' } },
+            { in: 'query', name: 'limit', schema: { type: 'integer', default: 20, maximum: 50 } },
+            { in: 'query', name: 'cursor', schema: { type: 'string' }, description: 'Pagination cursor' },
+            { in: 'query', name: 'lat', schema: { type: 'number' }, description: 'Optional caller latitude for distance rules' },
+            { in: 'query', name: 'lng', schema: { type: 'number' }, description: 'Optional caller longitude for distance rules' },
+          ],
+          responses: {
+            200: { description: 'Home feed posts (default or rules mode)' },
+            400: { description: 'Validation failed' },
+          },
+        },
+      },
       '/feed/city': {
         get: {
           summary: 'Retrieve city feed with sort (new, hot, top) and cursor pagination',
@@ -841,6 +858,62 @@ function buildOpenApiSpec() {
             401: { description: 'Unauthorized' },
             403: { description: 'Forbidden' },
             404: { description: 'User not found' },
+          },
+        },
+      },
+      '/notifications/unread-count': {
+        get: {
+          summary: 'Get lightweight unread notifications badge count for authenticated caller',
+          tags: ['Notifications'],
+          security: [{ BearerAuth: [] }],
+          responses: {
+            200: {
+              description: 'Unread notifications count',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      unreadCount: { type: 'integer' },
+                    },
+                  },
+                },
+              },
+            },
+            401: { description: 'Unauthorized' },
+          },
+        },
+      },
+      '/mod/posts/{id}/velocity': {
+        post: {
+          summary: 'Manually freeze or unfreeze post velocity trap (moderator/admin)',
+          tags: ['Moderation'],
+          security: [{ BearerAuth: [] }],
+          parameters: [
+            { in: 'path', name: 'id', required: true, schema: { type: 'string' }, description: 'Target post ID' },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['frozen', 'reason'],
+                  properties: {
+                    frozen: { type: 'boolean' },
+                    clearUnderReview: { type: 'boolean', default: true },
+                    reason: { type: 'string', minLength: 3, maxLength: 500 },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: 'Post velocity state updated' },
+            400: { description: 'Validation failed' },
+            401: { description: 'Unauthorized' },
+            403: { description: 'Forbidden' },
+            404: { description: 'Post not found' },
           },
         },
       },

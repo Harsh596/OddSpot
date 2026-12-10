@@ -99,107 +99,71 @@ export function RandomPage({ navigate }) {
     }
   }, []);
 
-  // Fetch communities & aggregate posts
+  // Fetch random spots + home feed fallback without N+1 per-community fan-out
   const loadCommunityEcosystem = useCallback(async (isInitial = true) => {
     if (isInitial) setLoading(true);
     setError('');
 
     try {
-      // 1. Fetch user's joined communities (if logged in)
-      let userJoined = [];
-      if (user?.username) {
-        try {
-          const res = await api.getUserCommunities(user.username);
-          userJoined = res.communities || [];
-        } catch (err) {
-          console.warn('Failed to load user communities:', err);
-        }
-      }
+      const [userCommRes, discoverCommRes, randomRes] = await Promise.all([
+        user?.username
+          ? api.getUserCommunities(user.username).catch(() => ({ communities: [] }))
+          : Promise.resolve({ communities: [] }),
+        api.getNearbyCommunities({ limit: 20 }).catch(() => ({ communities: [] })),
+        api
+          .getRandomFeed({
+            countryCode: selectedCountry || undefined,
+            limit: 10,
+          })
+          .catch(() => ({ posts: [] })),
+      ]);
+
+      const userJoined = userCommRes?.communities || [];
       setJoinedCommunities(userJoined);
 
-      // 2. Fetch all discoverable communities
-      let discoverable = [];
-      try {
-        const commRes = await api.getNearbyCommunities({ limit: 50 });
-        discoverable = commRes.communities || [];
-      } catch (err) {
-        console.warn('Failed to load discoverable communities:', err);
-      }
-
-      // Calculate other communities (not joined by this user)
+      const discoverable = discoverCommRes?.communities || [];
       const joinedIds = new Set(userJoined.map((c) => String(c._id || c.id || c.slug)));
       const others = discoverable.filter(
         (c) => !joinedIds.has(String(c._id || c.id || c.slug)) && !joinedIds.has(c.slug)
       );
       setOtherCommunities(others);
 
-      // Community dictionary for matching
       const commMap = new Map();
       [...userJoined, ...discoverable].forEach((c) => {
         if (c._id) commMap.set(String(c._id), c);
         if (c.slug) commMap.set(c.slug, c);
       });
 
-      // 3. Fetch community posts in parallel
-      const yourPostsAccum = [];
-      const otherPostsAccum = [];
-
-      const joinedToFetch = userJoined.slice(0, 5);
-      await Promise.all(
-        joinedToFetch.map(async (c) => {
-          try {
-            const pRes = await api.getCommunityPosts(c.slug, { limit: 15 });
-            const posts = (pRes.posts || []).map((p) => ({
-              ...p,
-              community: c,
-              isYourCommunity: true,
-            }));
-            yourPostsAccum.push(...posts);
-          } catch (e) {
-            console.warn(`Failed to fetch posts for joined community ${c.slug}:`, e);
-          }
-        })
-      );
-
-      const othersToFetch = others.slice(0, 5);
-      await Promise.all(
-        othersToFetch.map(async (c) => {
-          try {
-            const pRes = await api.getCommunityPosts(c.slug, { limit: 15 });
-            const posts = (pRes.posts || []).map((p) => ({
-              ...p,
-              community: c,
-              isYourCommunity: false,
-            }));
-            otherPostsAccum.push(...posts);
-          } catch (e) {
-            console.warn(`Failed to fetch posts for other community ${c.slug}:`, e);
-          }
-        })
-      );
-
-      // 4. Augment with general home/random feed
-      let generalPosts = [];
-      try {
-        const homeRes = await api.getHomeFeed({ limit: 30 });
-        generalPosts = homeRes.posts || [];
-      } catch {
+      let poolPosts = randomRes?.posts || [];
+      if (poolPosts.length < 5) {
         try {
-          const randRes = await api.getRandomFeed();
-          generalPosts = randRes.posts || [];
+          const homeRes = await api.getHomeFeed({
+            limit: 20,
+            countryCode: selectedCountry || 'IN',
+          });
+          const seen = new Set(poolPosts.map((p) => String(p._id)));
+          const extra = (homeRes?.posts || []).filter((p) => !seen.has(String(p._id)));
+          poolPosts = [...poolPosts, ...extra];
         } catch {
-          // ignore
+          // ignore fallback error
         }
       }
 
-      const taggedGeneralPosts = generalPosts.map((p) => {
+      const dedupYour = [];
+      const dedupOther = [];
+      const seenIds = new Set();
+
+      for (const p of poolPosts) {
+        if (!p?._id || seenIds.has(p._id)) continue;
+        seenIds.add(p._id);
+
         const cId = p.communityId ? String(p.communityId) : null;
         const matchingComm = cId ? commMap.get(cId) : null;
         const isJoined = matchingComm
           ? joinedIds.has(String(matchingComm._id || matchingComm.slug))
           : false;
 
-        return {
+        const tagged = {
           ...p,
           community: matchingComm || {
             name: `${p.place?.city || 'Regional'} Oddities`,
@@ -209,42 +173,17 @@ export function RandomPage({ navigate }) {
           },
           isYourCommunity: isJoined,
         };
-      });
 
-      // Deduplicate posts by _id
-      const seenIds = new Set();
-      const dedupYour = [];
-      const dedupOther = [];
-
-      for (const p of yourPostsAccum) {
-        if (!seenIds.has(p._id)) {
-          seenIds.add(p._id);
-          dedupYour.push(p);
-        }
-      }
-
-      for (const p of otherPostsAccum) {
-        if (!seenIds.has(p._id)) {
-          seenIds.add(p._id);
-          dedupOther.push(p);
-        }
-      }
-
-      for (const p of taggedGeneralPosts) {
-        if (!seenIds.has(p._id)) {
-          seenIds.add(p._id);
-          if (p.isYourCommunity) {
-            dedupYour.push(p);
-          } else {
-            dedupOther.push(p);
-          }
+        if (isJoined) {
+          dedupYour.push(tagged);
+        } else {
+          dedupOther.push(tagged);
         }
       }
 
       setYourPosts(dedupYour);
       setOtherPosts(dedupOther);
 
-      // Pick the initial spot
       pickFromPool(dedupYour, dedupOther, communityScope, selectedCommunitySlug, selectedCountry);
     } catch (err) {
       setError(err.message || 'Failed to initialize community teleportation console.');

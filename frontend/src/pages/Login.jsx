@@ -114,86 +114,88 @@ export function Login({ navigate }) {
       <h2>Log In to Oddspot</h2>
       <p className="subtitle">Explore weird spots found near you.</p>
 
-      {/* 1-Click Demo Credentials Helper Pills */}
-      <div
-        className="demo-credentials-banner"
-        style={{
-          background: '#FFF7ED',
-          border: '1px solid #FED7AA',
-          borderRadius: '8px',
-          padding: '10px 12px',
-          marginBottom: '16px',
-        }}
-      >
+      {/* 1-Click Demo Credentials Helper Pills (dev only) */}
+      {import.meta.env.DEV && (
         <div
+          className="demo-credentials-banner"
           style={{
-            fontSize: '11px',
-            fontWeight: 700,
-            color: '#9A3412',
-            textTransform: 'uppercase',
-            letterSpacing: '0.04em',
-            marginBottom: '6px',
+            background: '#FFF7ED',
+            border: '1px solid #FED7AA',
+            borderRadius: '8px',
+            padding: '10px 12px',
+            marginBottom: '16px',
           }}
         >
-          ⚡ Fast Demo Scout Credentials (1-Click Fill)
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#9A3412',
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
+              marginBottom: '6px',
+            }}
+          >
+            ⚡ Fast Demo Scout Credentials (1-Click Fill)
+          </div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-demo-pill"
+              onClick={() => handleFillDemo('demo_scout')}
+              title="Fill Scout credentials"
+              style={{
+                padding: '4px 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                borderRadius: '9999px',
+                border: '1px solid #FDBA74',
+                background: '#FFFFFF',
+                color: '#C2410C',
+                cursor: 'pointer',
+              }}
+            >
+              🧭 demo_scout
+            </button>
+            <button
+              type="button"
+              className="btn-demo-pill"
+              onClick={() => handleFillDemo('demo_mod')}
+              title="Fill Moderator credentials"
+              style={{
+                padding: '4px 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                borderRadius: '9999px',
+                border: '1px solid #FDBA74',
+                background: '#FFFFFF',
+                color: '#C2410C',
+                cursor: 'pointer',
+              }}
+            >
+              🛡️ demo_mod
+            </button>
+            <button
+              type="button"
+              className="btn-demo-pill"
+              onClick={() => handleFillDemo('demo_admin')}
+              title="Fill Administrator credentials"
+              style={{
+                padding: '4px 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                borderRadius: '9999px',
+                border: '1px solid #FDBA74',
+                background: '#FFFFFF',
+                color: '#C2410C',
+                cursor: 'pointer',
+              }}
+            >
+              👑 demo_admin
+            </button>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn-demo-pill"
-            onClick={() => handleFillDemo('demo_scout')}
-            title="Fill Scout credentials"
-            style={{
-              padding: '4px 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              borderRadius: '9999px',
-              border: '1px solid #FDBA74',
-              background: '#FFFFFF',
-              color: '#C2410C',
-              cursor: 'pointer',
-            }}
-          >
-            🧭 demo_scout
-          </button>
-          <button
-            type="button"
-            className="btn-demo-pill"
-            onClick={() => handleFillDemo('demo_mod')}
-            title="Fill Moderator credentials"
-            style={{
-              padding: '4px 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              borderRadius: '9999px',
-              border: '1px solid #FDBA74',
-              background: '#FFFFFF',
-              color: '#C2410C',
-              cursor: 'pointer',
-            }}
-          >
-            🛡️ demo_mod
-          </button>
-          <button
-            type="button"
-            className="btn-demo-pill"
-            onClick={() => handleFillDemo('demo_admin')}
-            title="Fill Administrator credentials"
-            style={{
-              padding: '4px 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              borderRadius: '9999px',
-              border: '1px solid #FDBA74',
-              background: '#FFFFFF',
-              color: '#C2410C',
-              cursor: 'pointer',
-            }}
-          >
-            👑 demo_admin
-          </button>
-        </div>
-      </div>
+      )}
 
       {error && <div className="alert-error">{error}</div>}
 

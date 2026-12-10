@@ -177,16 +177,20 @@ router.get(
   }
 );
 
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // GET /api/v1/admin/users - Search and list users for role administration
 router.get('/users', async (req, res, next) => {
   try {
     const { q, limit = 20 } = req.query;
     const query = {};
     if (q && typeof q === 'string' && q.trim()) {
-      const term = q.trim();
+      const safeTerm = escapeRegex(q.trim().toLowerCase());
       query.$or = [
-        { usernameLower: { $regex: term.toLowerCase(), $options: 'i' } },
-        { emailLower: { $regex: term.toLowerCase(), $options: 'i' } },
+        { usernameLower: { $regex: safeTerm, $options: 'i' } },
+        { emailLower: { $regex: safeTerm, $options: 'i' } },
       ];
     }
 
@@ -218,6 +222,12 @@ router.patch(
       const targetUser = await User.findById(id);
       if (!targetUser) {
         return res.status(404).json(formatErrorResponse(ErrorCodes.NOT_FOUND, 'User not found'));
+      }
+
+      if (targetUser._id.toString() === req.user.id.toString() && role !== 'admin') {
+        return res.status(403).json(
+          formatErrorResponse(ErrorCodes.FORBIDDEN, 'Administrators cannot demote themselves')
+        );
       }
 
       const previousRole = targetUser.role;

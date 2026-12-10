@@ -94,13 +94,15 @@ async function interpretFeedRules({
     };
   }
 
-  // Shadow-ban filter
+  // Shadow-ban and moderation-review filter
   const isStaff = user && (user.role === 'moderator' || user.role === 'admin');
   if (!isStaff) {
-    if (user) {
+    filter.underReview = { $ne: true };
+    const viewerId = user?._id || user?.id;
+    if (viewerId) {
       filter.$or = [
         { shadowBannedAuthor: { $ne: true } },
-        { authorId: new mongoose.Types.ObjectId(user.id) },
+        { authorId: new mongoose.Types.ObjectId(viewerId) },
       ];
     } else {
       filter.shadowBannedAuthor = { $ne: true };
@@ -154,7 +156,7 @@ async function interpretFeedRules({
     }
   }
 
-  // 8. Sorting & Boost Evaluation
+  // 8. Sorting & Geospatial / Boost Evaluation
   const sortBy = validatedRules.sortBy || 'hot';
   let sortObj = { hotScore: -1, _id: -1 };
   if (sortBy === 'new') {
@@ -163,15 +165,59 @@ async function interpretFeedRules({
     sortObj = { 'meter.score': -1, _id: -1 };
   }
 
-  const rawDocs = await Post.find(filter)
-    .sort(sortObj)
-    .limit(limitNum * 2) // Fetch extra buffer for boost re-ranking
-    .populate('authorId', 'username avatarUrl badges')
-    .lean();
+  const hasGeoCoords =
+    query.lat !== undefined &&
+    query.lng !== undefined &&
+    Number.isFinite(Number(query.lat)) &&
+    Number.isFinite(Number(query.lng));
+
+  let rawDocs;
+  if (hasGeoCoords && (validatedRules.maxDistanceKm || sortBy === 'distance')) {
+    const geoNearStage = {
+      near: { type: 'Point', coordinates: [Number(query.lng), Number(query.lat)] },
+      distanceField: 'distanceMeters',
+      spherical: true,
+      key: 'feedLocation',
+      query: filter,
+    };
+    if (validatedRules.maxDistanceKm) {
+      geoNearStage.maxDistance = Number(validatedRules.maxDistanceKm) * 1000;
+    }
+
+    const pipeline = [{ $geoNear: geoNearStage }];
+    if (sortBy !== 'distance') {
+      pipeline.push({ $sort: sortObj });
+    }
+    pipeline.push(
+      { $limit: limitNum * 2 },
+      {
+        $lookup: {
+          from: 'users',
+          localField: 'authorId',
+          foreignField: '_id',
+          as: '_authorDoc',
+          pipeline: [{ $project: { username: 1, avatarUrl: 1, badges: 1 } }],
+        },
+      },
+      {
+        $set: {
+          authorId: { $ifNull: [{ $arrayElemAt: ['$_authorDoc', 0] }, '$authorId'] },
+        },
+      },
+      { $unset: '_authorDoc' }
+    );
+    rawDocs = await Post.aggregate(pipeline);
+  } else {
+    rawDocs = await Post.find(filter)
+      .sort(sortObj)
+      .limit(limitNum * 2) // Fetch extra buffer for boost re-ranking
+      .populate('authorId', 'username avatarUrl badges')
+      .lean();
+  }
 
   // 9. Apply boostTags in-memory
   let processedDocs = rawDocs;
-  if (validatedRules.boostTags && validatedRules.boostTags.length > 0) {
+  if (validatedRules.boostTags && validatedRules.boostTags.length > 0 && sortBy !== 'distance') {
     processedDocs = rawDocs.map((post) => {
       const boost = calculateBoostMultiplier(post.tags, validatedRules.boostTags);
       const baseScore =

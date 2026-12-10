@@ -54,6 +54,10 @@ export function HomePage({ navigate }) {
   };
 
   const [posts, setPosts] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [userCoords, setUserCoords] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [votedPosts, setVotedPosts] = useState({});
@@ -82,22 +86,62 @@ export function HomePage({ navigate }) {
     });
   };
 
-  const fetchHomeFeed = useCallback(async () => {
-    setLoading(true);
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.permissions || !navigator.geolocation) return;
+    let active = true;
+    navigator.permissions
+      .query({ name: 'geolocation' })
+      .then((status) => {
+        if (active && status?.state === 'granted') {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              if (active) {
+                setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+              }
+            },
+            () => {},
+            { timeout: 5000, maximumAge: 60000 }
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const fetchHomeFeed = useCallback(async (cursor = null, append = false) => {
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
     setError('');
 
     try {
-      const res = await api.getHomeFeed({ sort: sortOption, limit: 24 });
-      setPosts(res.posts || []);
+      const res = await api.getHomeFeed({
+        cursor: cursor || undefined,
+        sort: sortOption,
+        limit: 24,
+        ...(userCoords || {}),
+      });
+      const incoming = res.posts || [];
+      setPosts((prev) => (append ? [...prev, ...incoming] : incoming));
+      setNextCursor(res.nextCursor || null);
+      setHasMore(Boolean(res.hasMore && res.nextCursor));
     } catch (err) {
       setError(err.message || 'Failed to retrieve home feed.');
     } finally {
-      setLoading(false);
+      if (append) {
+        setLoadingMore(false);
+      } else {
+        setLoading(false);
+      }
     }
-  }, [sortOption]);
+  }, [sortOption, userCoords]);
 
   useEffect(() => {
-    fetchHomeFeed();
+    fetchHomeFeed(null, false);
   }, [fetchHomeFeed]);
 
   const handleVote = async (postId, value, e) => {
@@ -164,7 +208,7 @@ export function HomePage({ navigate }) {
         if (filterIntent === 'photo') {
           if (!post.images || post.images.length === 0) return false;
         } else if (filterIntent === 'visit') {
-          const visits = post.visitsCount || (Array.isArray(post.visits) ? post.visits.length : 0);
+          const visits = post.meter?.visits ?? post.visitsCount ?? 0;
           if (visits <= 0) return false;
         } else if (filterIntent === 'unsolved') {
           if (post.solved === true) return false;
@@ -225,7 +269,7 @@ export function HomePage({ navigate }) {
         if (filterStatus === 'unsolved' && post.solved === true) return false;
         if (filterStatus === 'solved' && post.solved !== true) return false;
         if (filterStatus === 'visited') {
-          const visits = post.visitsCount || (Array.isArray(post.visits) ? post.visits.length : 0);
+          const visits = post.meter?.visits ?? post.visitsCount ?? 0;
           if (visits <= 0) return false;
         }
         if (filterStatus === 'photo' && (!post.images || post.images.length === 0)) return false;
@@ -1430,6 +1474,25 @@ export function HomePage({ navigate }) {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {hasMore && nextCursor && (
+        <div style={{ display: 'flex', justifyContent: 'center', margin: '1.75rem 0 1rem' }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={loadingMore}
+            onClick={() => fetchHomeFeed(nextCursor, true)}
+            style={{
+              minHeight: '44px',
+              padding: '10px 24px',
+              fontWeight: 700,
+              borderRadius: '10px',
+            }}
+          >
+            {loadingMore ? 'Loading more spots...' : 'Load More Spots'}
+          </button>
         </div>
       )}
     </div>

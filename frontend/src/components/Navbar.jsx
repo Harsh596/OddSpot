@@ -42,7 +42,7 @@ export function Navbar({ currentRoute = '#/home', navigate }) {
   const spotlightModalRef = useRef(null);
   const spotlightInputRef = useRef(null);
 
-  // Poll notifications unread count when user is logged in
+  // Poll notifications unread count when user is logged in (paused in hidden tabs)
   useEffect(() => {
     if (!user) {
       setUnreadCount(0);
@@ -50,20 +50,30 @@ export function Navbar({ currentRoute = '#/home', navigate }) {
     }
     let isMounted = true;
     const pollUnread = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        const res = await api.getNotifications({ limit: 1 });
-        if (isMounted && res.unreadCount !== undefined) {
+        const res = await api.getUnreadNotificationCount();
+        if (isMounted && res?.unreadCount !== undefined) {
           setUnreadCount(res.unreadCount);
         }
       } catch {
         // Silently handle
       }
     };
+    const handleVisibility = () => {
+      if (!document.hidden) pollUnread();
+    };
     pollUnread();
-    const interval = setInterval(pollUnread, 30000);
+    const interval = setInterval(pollUnread, 60000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
     return () => {
       isMounted = false;
       clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
     };
   }, [user]);
 
@@ -239,7 +249,7 @@ export function Navbar({ currentRoute = '#/home', navigate }) {
       try {
         const [commRes, postRes] = await Promise.allSettled([
           api.getNearbyCommunities({ q: query }),
-          api.getPosts({ q: query, limit: 4 }),
+          api.getCityFeed({ city: query, limit: 4 }),
         ]);
 
         if (commRes.status === 'fulfilled' && commRes.value) {

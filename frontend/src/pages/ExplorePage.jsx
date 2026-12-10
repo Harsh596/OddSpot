@@ -11,7 +11,6 @@ const RADIUS_OPTIONS = [
   { label: '5 km (District)', value: 5000 },
   { label: '10 km (Metropolitan)', value: 10000 },
   { label: '25 km (Regional)', value: 25000 },
-  { label: '50 km (Wide Angle)', value: 50000 },
 ];
 
 const INTENT_OPTIONS = [
@@ -47,7 +46,7 @@ export function ExplorePage({ navigate }) {
   const { theme, setTheme } = useTheme();
 
   // Location state
-  const [coords, setCoords] = useState({ lat: 12.9716, lng: 77.5946 }); // default Bengaluru
+  const [coords, setCoords] = useState({ lat: 12.9716, lng: 77.5946 }); // default center
   const [geoNotice, setGeoNotice] = useState('');
   const [radius, setRadius] = useState(10000);
 
@@ -93,8 +92,10 @@ export function ExplorePage({ navigate }) {
 
   // Data & Pagination
   const [posts, setPosts] = useState([]);
-  const [_page, setPage] = useState(1);
-  const [_hasMore, setHasMore] = useState(true);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalNearby, setTotalNearby] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -161,21 +162,23 @@ export function ExplorePage({ navigate }) {
   // Fetch feed content based on radar coordinates and radius
   const fetchFeed = useCallback(
     async (currentPage = 1, append = false) => {
-      setLoading(true);
+      if (append) setLoadingMore(true);
+      else setLoading(true);
       setError('');
 
       try {
-        let fetchedPosts = [];
-        let moreAvailable = false;
-
         const activeLat = coords?.lat ?? 12.9716;
         const activeLng = coords?.lng ?? 77.5946;
-        const res = await api.getNearby(activeLat, activeLng, radius, currentPage, 24);
-        fetchedPosts = res.posts || [];
-        moreAvailable = fetchedPosts.length === 24;
+        const limitPerPage = 24;
+        const res = await api.getNearby(activeLat, activeLng, radius, currentPage, limitPerPage);
+        let fetchedPosts = res.posts || [];
+        const total = typeof res.totalNearby === 'number' ? res.totalNearby : fetchedPosts.length;
+        setTotalNearby(total);
+        const loadedSoFar = (currentPage - 1) * limitPerPage + fetchedPosts.length;
+        const moreAvailable = loadedSoFar < total && fetchedPosts.length > 0;
 
-        // If local nearby returns few and user wants broad exploration, also pull from home feed
-        if (fetchedPosts.length < 6) {
+        // If local nearby returns few on initial scan, also pull from home feed
+        if (!append && currentPage === 1 && fetchedPosts.length < 6) {
           try {
             const homeRes = await api.getHomeFeed({ sort: sortOption, limit: 30 });
             if (homeRes?.posts?.length) {
@@ -188,16 +191,18 @@ export function ExplorePage({ navigate }) {
           }
         }
 
-        if (append) {
-          setPosts((prev) => [...prev, ...fetchedPosts]);
-        } else {
-          setPosts(fetchedPosts);
-        }
+        setPosts((prev) => {
+          if (!append) return fetchedPosts;
+          const seen = new Set(prev.map((p) => String(p._id)));
+          return [...prev, ...fetchedPosts.filter((p) => !seen.has(String(p._id)))];
+        });
+        setPage(currentPage);
         setHasMore(moreAvailable);
       } catch (err) {
         setError(err.message || 'Failed to scan sectors for oddities.');
       } finally {
-        setLoading(false);
+        if (append) setLoadingMore(false);
+        else setLoading(false);
       }
     },
     [coords, radius, sortOption]
@@ -265,7 +270,7 @@ export function ExplorePage({ navigate }) {
         if (filterIntent === 'photo') {
           if (!post.images || post.images.length === 0) return false;
         } else if (filterIntent === 'visit') {
-          const visits = post.visitsCount || (Array.isArray(post.visits) ? post.visits.length : 0);
+          const visits = post.meter?.visits ?? post.visitsCount ?? 0;
           if (visits <= 0) return false;
         } else if (filterIntent === 'unsolved') {
           if (post.solved === true) return false;
@@ -326,7 +331,7 @@ export function ExplorePage({ navigate }) {
         if (filterStatus === 'unsolved' && post.solved === true) return false;
         if (filterStatus === 'solved' && post.solved !== true) return false;
         if (filterStatus === 'visited') {
-          const visits = post.visitsCount || (Array.isArray(post.visits) ? post.visits.length : 0);
+          const visits = post.meter?.visits ?? post.visitsCount ?? 0;
           if (visits <= 0) return false;
         }
         if (filterStatus === 'photo' && (!post.images || post.images.length === 0)) return false;
@@ -350,6 +355,7 @@ export function ExplorePage({ navigate }) {
     return [coords?.lat ?? 12.9716, coords?.lng ?? 77.5946];
   }, [coords]);
 
+  // Selected post in detail popup
   const selectedPost = useMemo(() => {
     if (selectedPostId) {
       const match = filteredPosts.find((p) => String(p._id) === String(selectedPostId));
@@ -360,7 +366,7 @@ export function ExplorePage({ navigate }) {
 
   return (
     <div className="explore-page-container" style={{ width: '100%', margin: 0, padding: 0 }}>
-      {/* Top Telemetry Kicker Ribbon matching Screenshot 1 */}
+      {/* Top Radar Context Ribbon */}
       <div
         className="telemetry-ribbon"
         style={{
@@ -380,12 +386,12 @@ export function ExplorePage({ navigate }) {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           <span style={{ color: '#DC2626', fontSize: '11px' }}>●</span>
-          <strong style={{ color: 'var(--text-primary, #18181B)', letterSpacing: '0.06em' }}>RADAR ARRAY ACTIVE</strong>
+          <strong style={{ color: 'var(--text-primary, #18181B)', letterSpacing: '0.06em' }}>RADAR ACTIVE</strong>
           <span style={{ color: 'var(--text-secondary, #524C46)' }}>
-            LAT {coords?.lat ? Number(coords.lat).toFixed(4) : '12.9716'}° N · LON {coords?.lng ? Number(coords.lng).toFixed(4) : '77.5946'}° E
+            LAT {Number(coords?.lat ?? 12.9716).toFixed(4)}° · LON {Number(coords?.lng ?? 77.5946).toFixed(4)}°
           </span>
           <span style={{ opacity: 0.35 }}>|</span>
-          <span>📡 SIG: 98.4% LOCK / BEARING: 042° NE</span>
+          <span>RADIUS: {Math.round(radius / 1000)} km · {totalNearby} NEARBY</span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
@@ -1226,6 +1232,20 @@ export function ExplorePage({ navigate }) {
                 );
               })
             )}
+
+            {hasMore && !loading && (
+              <div style={{ padding: '12px 0 8px', display: 'flex', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  className="btn-secondary btn-small"
+                  disabled={loadingMore}
+                  onClick={() => fetchFeed(page + 1, true)}
+                  style={{ minHeight: '38px', padding: '6px 18px', fontWeight: 700 }}
+                >
+                  {loadingMore ? 'Loading more nearby spots...' : 'Load More Nearby Spots'}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Left Column Bottom Status Bar */}
@@ -1244,8 +1264,10 @@ export function ExplorePage({ navigate }) {
               letterSpacing: '0.04em',
             }}
           >
-            <span>RADAR ENGINE V2.4-CARTOGRAPHIC</span>
-            <span style={{ color: 'var(--badge-green-text)', fontWeight: 700 }}>● LIVE TELEMETRY SYNCED</span>
+            <span>SHOWING {filteredPosts.length} OF {totalNearby || posts.length} SPOTS</span>
+            <span style={{ color: 'var(--badge-green-text)', fontWeight: 700 }}>
+              ● RADIUS {Math.round(radius / 1000)} km
+            </span>
           </div>
         </div>
 
@@ -1298,7 +1320,7 @@ export function ExplorePage({ navigate }) {
             <span>Post a Find</span>
           </button>
 
-          {/* Floating Anomaly Detail Card over map matching Screenshot 1 */}
+          {/* Floating Anomaly Detail Card over map */}
           {selectedPost && (
             <div
               className="floating-map-anomaly-card"
@@ -1332,7 +1354,10 @@ export function ExplorePage({ navigate }) {
               <div style={{ flexGrow: 1, minWidth: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono, monospace)', color: 'var(--primary)', fontWeight: 800, letterSpacing: '0.06em' }}>
-                    {(selectedPost.tags?.[0] || 'BOTANICAL ODDITY').toUpperCase()} · {selectedPost.distanceMeters ? `${selectedPost.distanceMeters}m Away` : '320m Away'}
+                    {(selectedPost.tags?.[0] || selectedPost.type || 'SPOT').toUpperCase()} ·{' '}
+                    {selectedPost.distanceMeters !== undefined && selectedPost.distanceMeters !== null
+                      ? `${Math.round(selectedPost.distanceMeters)}m away`
+                      : selectedPost.place?.city || 'Regional'}
                   </span>
                   <button type="button" onClick={() => setSelectedPostId(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: 'var(--text-muted)' }}>
                     ×
@@ -1344,9 +1369,15 @@ export function ExplorePage({ navigate }) {
                 </h4>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono, monospace)', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-                  <span>📍 12.9982° N, 77.5711° E</span>
+                  <span>
+                    {selectedPost.hideExact
+                      ? '🔒 ~400m Fuzzed Perimeter'
+                      : Array.isArray(selectedPost.location?.coordinates) && selectedPost.location.coordinates.length === 2
+                        ? `📍 ${Number(selectedPost.location.coordinates[1]).toFixed(4)}°, ${Number(selectedPost.location.coordinates[0]).toFixed(4)}°`
+                        : `📍 ${selectedPost.place?.city || 'Mapped'}`}
+                  </span>
                   <span style={{ background: 'var(--badge-gold-bg)', color: 'var(--badge-gold-text)', border: '1px solid var(--badge-gold-border)', padding: '1px 5px', borderRadius: '3px', fontWeight: 700 }}>
-                    Oddometer {selectedPost.meter?.score ?? 94}/100
+                    Oddometer {selectedPost.meter?.score ?? 0}
                   </span>
                 </div>
 

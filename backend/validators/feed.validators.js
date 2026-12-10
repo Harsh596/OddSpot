@@ -69,6 +69,8 @@ const homeFeedQuerySchema = z
     cursor: z.string().max(512).optional(),
     limit: z.coerce.number().int().min(1).max(50).optional().default(20),
     sort: z.enum(['hot', 'new', 'top', 'distance']).optional(),
+    lat: z.coerce.number().min(-90).max(90).optional(),
+    lng: z.coerce.number().min(-180).max(180).optional(),
   })
   .strip();
 

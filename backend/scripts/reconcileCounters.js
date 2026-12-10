@@ -19,10 +19,11 @@ async function reconcileCounters({ apply = false, quiet = false } = {}) {
 
   log(`=== Oddspot Counter Reconciliation (${apply ? 'APPLY MODE' : 'DRY RUN'}) ===\n`);
 
+  const w = cfg.weights || {};
   const countryThreshold = Number(process.env.METER_COUNTRY_THRESHOLD) || cfg.thresholds.country;
 
   // Only reconcile active posts (strictly filter removed: { $ne: true })
-  const posts = await Post.find({ removed: { $ne: true } });
+  const posts = await Post.find({ removed: { $ne: true } }).lean();
   log(`Found ${posts.length} active posts to verify.\n`);
 
   let totalInspected = 0;
@@ -33,18 +34,21 @@ async function reconcileCounters({ apply = false, quiet = false } = {}) {
   for (const post of posts) {
     totalInspected++;
 
-    // Recount source truth
+    // Recount source truth (exclude shadow-banned author comments and unverified visits)
     const [actualLikes, actualDislikes, actualComments, actualVisits, actualReactions, activeNonAuthorComments] = await Promise.all([
       Vote.countDocuments({ postId: post._id, value: 1 }),
       Vote.countDocuments({ postId: post._id, value: -1 }),
-      Comment.countDocuments({ postId: post._id, removed: { $ne: true } }),
-      Visit.countDocuments({ postId: post._id }),
+      Comment.countDocuments({ postId: post._id, removed: { $ne: true }, shadowBannedAuthor: { $ne: true } }),
+      Visit.countDocuments({ postId: post._id, verified: true }),
       Reaction.countDocuments({ postId: post._id }),
       Comment.find({
         postId: post._id,
         removed: { $ne: true },
+        shadowBannedAuthor: { $ne: true },
         authorId: { $ne: post.authorId },
-      }).select('authorId'),
+      })
+        .select('authorId')
+        .lean(),
     ]);
 
     const distinctCommenterIds = Array.from(
@@ -52,12 +56,14 @@ async function reconcileCounters({ apply = false, quiet = false } = {}) {
     );
     const actualCommenters = distinctCommenterIds.length;
 
-    const expectedScore =
-      actualLikes * 1 +
-      actualDislikes * -0.5 +
-      actualCommenters * 3 +
-      actualVisits * 4 +
-      actualReactions * 5;
+    const currentScore = post.meter?.score || 0;
+    const computedScore =
+      actualLikes * (w.like ?? 1) +
+      actualDislikes * (w.dislike ?? -0.5) +
+      actualCommenters * (w.comment ?? 3) +
+      actualVisits * (w.visit ?? 4) +
+      actualReactions * (w.reaction ?? 5);
+    const expectedScore = post.velocityFrozen ? currentScore : computedScore;
 
     // Preserve tier ratchet: if already country, stay country; transition if score crosses threshold
     let expectedTier = post.tier || 'city';
@@ -71,7 +77,6 @@ async function reconcileCounters({ apply = false, quiet = false } = {}) {
     const currentCommenters = post.meter?.commenters || 0;
     const currentVisits = post.meter?.visits || 0;
     const currentReactions = post.meter?.reactions || 0;
-    const currentScore = post.meter?.score || 0;
     const currentTier = post.tier || 'city';
 
     const hasDrift =

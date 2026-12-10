@@ -14,14 +14,16 @@ const { resolveCountry, toCityKey } = require('../utils/place');
 async function reverseGeocode(lng, lat, fallbackPlace = {}) {
   const city = fallbackPlace.city || 'Unknown';
   const state = fallbackPlace.state || undefined;
-  const countryInput = fallbackPlace.country || 'India';
-  const resolved = resolveCountry(countryInput);
-  const country = resolved ? resolved.name : countryInput;
-  const countryCode = resolved ? resolved.code : 'IN';
+  const countryInput = fallbackPlace.country || '';
+  const resolved = countryInput ? resolveCountry(countryInput) : null;
+  const country = resolved ? resolved.name : (countryInput || 'Unknown');
+  const countryCode = resolved ? resolved.code : 'XX';
   const cityKey = toCityKey(city);
 
   // If external Nominatim geocoding is explicitly enabled via environment
-  if (process.env.GEODECODER_ENABLED === 'true' && process.env.NOMINATIM_URL) {
+  const geocoderEnabled =
+    process.env.GEOCODER_ENABLED === 'true' || process.env.GEODECODER_ENABLED === 'true';
+  if (geocoderEnabled && process.env.NOMINATIM_URL) {
     try {
       const url = `${process.env.NOMINATIM_URL}/reverse?format=json&lat=${lat}&lon=${lng}`;
       const res = await fetch(url, {

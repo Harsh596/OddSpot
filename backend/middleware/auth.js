@@ -3,9 +3,20 @@ const { User } = require('../models');
 const { ErrorCodes, formatErrorResponse } = require('../validators/errorCodes');
 const { logger } = require('../utils/logger');
 
-// In-memory cache (30s max) to prevent database exhaustion on rapid requests
+// In-memory cache (30s max, bounded) to prevent database exhaustion on rapid requests
 const userCache = new Map();
 const CACHE_TTL_MS = 30000; // 30 seconds
+const MAX_USER_CACHE_ENTRIES = 1000;
+
+function setCachedUser(id, user, timestamp) {
+  if (userCache.size >= MAX_USER_CACHE_ENTRIES && !userCache.has(id)) {
+    const oldestKey = userCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      userCache.delete(oldestKey);
+    }
+  }
+  userCache.set(id, { user, timestamp });
+}
 
 async function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -49,7 +60,7 @@ async function requireAuth(req, res, next) {
         .select('banned role username passwordChangedAt tokenVersion shadowBanned trust createdAt')
         .lean();
       if (user) {
-        userCache.set(decoded.id, { user, timestamp: now });
+        setCachedUser(decoded.id, user, now);
       }
     }
   } catch (dbErr) {
@@ -142,11 +153,27 @@ async function optionalAuth(req, res, next) {
         .select('banned role username passwordChangedAt tokenVersion shadowBanned trust createdAt')
         .lean();
       if (user) {
-        userCache.set(decoded.id, { user, timestamp: now });
+        setCachedUser(decoded.id, user, now);
       }
     }
 
     if (user && !user.banned) {
+      if (
+        decoded.tokenVersion !== undefined &&
+        user.tokenVersion !== undefined &&
+        decoded.tokenVersion !== user.tokenVersion
+      ) {
+        userCache.delete(decoded.id);
+        return next();
+      }
+      if (user.passwordChangedAt && decoded.iat) {
+        const changedSec = Math.floor(new Date(user.passwordChangedAt).getTime() / 1000);
+        if (changedSec > decoded.iat) {
+          userCache.delete(decoded.id);
+          return next();
+        }
+      }
+
       req.user = {
         id: user._id.toString(),
         username: user.username,

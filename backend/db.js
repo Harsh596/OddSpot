@@ -4,6 +4,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 const mongoose = require('mongoose');
 
 let cached = null;
+let connectPromise = null;
 
 function extractDbName(uri) {
   if (!uri || typeof uri !== 'string') return '';
@@ -33,35 +34,12 @@ function assertSafeTestDatabase(uri) {
 }
 
 mongoose.set('strictQuery', true);
-mongoose.set('sanitizeFilter', true);
+// sanitizeFilter is explicitly false because Mongoose cannot distinguish trusted server-built
+// query operators ($nearSphere, $in, $or) from untrusted objects without re-wrapping every query;
+// operator safety is enforced instead via strict Zod request validation and explicit $eq/whitelisting.
+mongoose.set('sanitizeFilter', false);
 
-function trustQueryOperators(filter) {
-  if (filter == null || typeof filter !== 'object') return filter;
-  if (Array.isArray(filter)) {
-    for (const item of filter) {
-      trustQueryOperators(item);
-    }
-    return filter;
-  }
-  for (const key of Object.keys(filter)) {
-    const val = filter[key];
-    if (val && typeof val === 'object') {
-      if (Array.isArray(val)) {
-        for (const item of val) {
-          trustQueryOperators(item);
-        }
-      } else {
-        if (Object.keys(val).some((k) => k.startsWith('$'))) {
-          mongoose.trusted(val);
-        }
-        trustQueryOperators(val);
-      }
-    }
-  }
-  return filter;
-}
-
-// Global default maxTimeMS of 5000 and query operator safety on all query execution
+// Global default maxTimeMS of 5000 on all query execution
 mongoose.plugin((schema) => {
   schema.pre(
     [
@@ -80,9 +58,6 @@ mongoose.plugin((schema) => {
       if (!this.options || !this.options.maxTimeMS) {
         this.maxTimeMS(5000);
       }
-      if (this._conditions) {
-        trustQueryOperators(this._conditions);
-      }
     }
   );
 });
@@ -97,22 +72,35 @@ async function connect(customUri) {
     assertSafeTestDatabase(uri);
   }
 
-  // If already connected with the same URI, reuse connection
+  // If already connected, reuse connection
   if (cached && mongoose.connection.readyState === 1) {
     return cached;
   }
 
-  cached = await mongoose.connect(uri, {
-    autoIndex: process.env.NODE_ENV !== 'production',
-    writeConcern: { w: 'majority', wtimeoutMS: 5000 },
-    retryWrites: true,
-    maxPoolSize: 10,
-    serverSelectionTimeoutMS: 5000,
-  });
-  return cached;
+  // Coalesce concurrent cold-start connect() calls onto a single promise
+  if (!connectPromise) {
+    connectPromise = mongoose
+      .connect(uri, {
+        autoIndex: process.env.NODE_ENV !== 'production',
+        writeConcern: { w: 'majority', wtimeoutMS: 5000 },
+        retryWrites: true,
+        maxPoolSize: process.env.VERCEL ? 5 : 10,
+        serverSelectionTimeoutMS: 5000,
+      })
+      .then((conn) => {
+        cached = conn;
+        return conn;
+      })
+      .finally(() => {
+        connectPromise = null;
+      });
+  }
+
+  return await connectPromise;
 }
 
 async function disconnect() {
+  connectPromise = null;
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
   }
