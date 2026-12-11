@@ -284,11 +284,14 @@ export function SettingsPage({ navigate }) {
                   {EDITABLE_VARS.map(({ key, label }) => (
                     <label
                       key={key}
+                      className="inline-label"
                       style={{
                         display: 'flex',
+                        flexDirection: 'row',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: '8px',
+                        width: '100%',
                         padding: '8px 10px',
                         borderRadius: '8px',
                         border: '1px solid var(--border-subtle)',
@@ -308,13 +311,13 @@ export function SettingsPage({ navigate }) {
                   ))}
                 </div>
 
-                <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600 }}>
-                    Font Stack:{' '}
+                <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label className="inline-label" style={{ fontSize: '13px', fontWeight: 600 }}>
+                    <span>Font Stack:</span>
                     <select
                       value={effectiveFont}
                       onChange={(e) => setFontFamily(e.target.value)}
-                      style={{ marginLeft: '6px', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
+                      style={{ width: 'auto', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
                     >
                       {FONT_OPTIONS.map((f) => (
                         <option key={f.id} value={f.id}>
@@ -324,13 +327,13 @@ export function SettingsPage({ navigate }) {
                     </select>
                   </label>
 
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                  <label className="inline-label" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={Boolean(effectiveGlow)}
                       onChange={(e) => setNeonGlow(e.target.checked)}
                     />
-                    Enable Accent Glow
+                    <span>Enable Accent Glow</span>
                   </label>
                 </div>
               </div>

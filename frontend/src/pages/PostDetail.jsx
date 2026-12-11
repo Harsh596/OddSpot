@@ -543,16 +543,9 @@ export function PostDetail({ postId, navigate }) {
       </header>
 
       {/* Main Content + Tactical Sidebar */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
-          gap: '24px',
-          alignItems: 'start',
-        }}
-      >
+      <div className="detail-layout-columns">
         {/* Left / Primary Dossier Column */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', minWidth: 0 }}>
+        <div className="detail-left-col" style={{ minWidth: 0 }}>
           {Array.isArray(post.images) && post.images.length > 0 && (
             <section
               style={{
@@ -680,7 +673,7 @@ export function PostDetail({ postId, navigate }) {
         </div>
 
         {/* Right Telemetry, Map & Check-in Sidebar */}
-        <aside style={{ display: 'flex', flexDirection: 'column', gap: '18px', minWidth: 0 }}>
+        <aside className="detail-right-col" style={{ gap: '18px', minWidth: 0 }}>
           {/* Oddometer & Voting */}
           <section
             style={{

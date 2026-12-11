@@ -393,147 +393,148 @@ export function Navbar({ currentRoute = '#/home', navigate }) {
         role="navigation"
         aria-label="Main Navigation"
       >
-        {/* Left Cluster: Brand Emblem, Wordmark, and v1.0 Pill */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', height: '100%' }}>
-          <div
-            className="nav-brand"
-            onClick={() => handleNav('#/home')}
-            tabIndex={0}
-            role="button"
-            aria-label="Oddspot Home"
-            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleNav('#/home')}
-          >
-            {/* Eye Logo & Brand */}
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '32px',
-                height: '32px',
-                fontSize: '1.25rem',
-                flexShrink: 0,
-              }}
-              aria-hidden="true"
-            >
-              👁
-            </span>
-
-            {/* Wordmark */}
-            <span
-              style={{
-                fontFamily: 'var(--font-sans, "Plus Jakarta Sans", sans-serif)',
-                fontWeight: 800,
-                fontSize: '1.2rem',
-                letterSpacing: '-0.025em',
-                color: 'var(--text-primary, #18181B)',
-              }}
-            >
-              OddSpot
-            </span>
-
-            {/* Scout Log Monospace Pill */}
-            <span
-              className="tw-kicker desktop-only"
-              style={{
-                fontSize: '10px',
-                padding: '2px 7px',
-                borderRadius: '4px',
-                background: 'var(--badge-gold-bg, #FEF3C7)',
-                color: 'var(--badge-gold-text, #92400E)',
-                border: '1px solid var(--badge-gold-border, #FCD34D)',
-                fontFamily: 'var(--font-mono, monospace)',
-                fontWeight: 800,
-                letterSpacing: '0.06em',
-              }}
-            >
-              SCOUT LOG
-            </span>
-          </div>
-
-          {/* Center-Left Architectural Nav Tabs */}
-          <div className="nav-links desktop-only" role="menubar">
-            <button
-              type="button"
-              role="menuitem"
-              className={`nav-btn ${isHomeActive ? 'active' : ''}`}
+        <div className="navbar-inner">
+          {/* Left Cluster: Brand Emblem, Wordmark, and Scout Log Pill */}
+          <div className="nav-left-cluster">
+            <div
+              className="nav-brand"
               onClick={() => handleNav('#/home')}
-              aria-current={isHomeActive ? 'page' : undefined}
+              tabIndex={0}
+              role="button"
+              aria-label="Oddspot Home"
+              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleNav('#/home')}
             >
-              Dispatch
-            </button>
+              {/* Eye Logo & Brand */}
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '30px',
+                  height: '30px',
+                  fontSize: '1.2rem',
+                  flexShrink: 0,
+                }}
+                aria-hidden="true"
+              >
+                👁
+              </span>
 
-            <button
-              type="button"
-              role="menuitem"
-              className={`nav-btn ${isExploreActive ? 'active' : ''}`}
-              onClick={() => handleNav('#/explore')}
-              aria-current={isExploreActive ? 'page' : undefined}
-            >
-              Radar Map
-            </button>
+              {/* Wordmark */}
+              <span
+                style={{
+                  fontFamily: 'var(--font-sans, "Plus Jakarta Sans", sans-serif)',
+                  fontWeight: 800,
+                  fontSize: '1.15rem',
+                  letterSpacing: '-0.025em',
+                  color: 'var(--text-primary, #18181B)',
+                }}
+              >
+                OddSpot
+              </span>
 
-            <button
-              type="button"
-              role="menuitem"
-              className={`nav-btn ${isRandomActive ? 'active' : ''}`}
-              onClick={() => handleNav('#/random')}
-              aria-current={isRandomActive ? 'page' : undefined}
-            >
-              Random
-            </button>
+              {/* Scout Log Monospace Pill */}
+              <span
+                className="tw-kicker desktop-only nav-brand-badge"
+                style={{
+                  fontSize: '10px',
+                  padding: '2px 7px',
+                  borderRadius: '4px',
+                  background: 'var(--badge-gold-bg, #FEF3C7)',
+                  color: 'var(--badge-gold-text, #92400E)',
+                  border: '1px solid var(--badge-gold-border, #FCD34D)',
+                  fontFamily: 'var(--font-mono, monospace)',
+                  fontWeight: 800,
+                  letterSpacing: '0.06em',
+                }}
+              >
+                SCOUT LOG
+              </span>
+            </div>
 
-            <button
-              type="button"
-              role="menuitem"
-              className={`nav-btn ${isCommunitiesActive ? 'active' : ''}`}
-              onClick={() => handleNav('#/communities')}
-              aria-current={isCommunitiesActive ? 'page' : undefined}
-            >
-              Chapters
-            </button>
+            {/* Center-Left Architectural Nav Tabs */}
+            <div className="nav-links desktop-only" role="menubar">
+              <button
+                type="button"
+                role="menuitem"
+                className={`nav-btn ${isHomeActive ? 'active' : ''}`}
+                onClick={() => handleNav('#/home')}
+                aria-current={isHomeActive ? 'page' : undefined}
+              >
+                Dispatch
+              </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              className={`nav-btn ${isGuideActive ? 'active' : ''}`}
-              onClick={() => handleNav('#/guide')}
-              aria-current={isGuideActive ? 'page' : undefined}
-            >
-              Field Manual
-            </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`nav-btn ${isExploreActive ? 'active' : ''}`}
+                onClick={() => handleNav('#/explore')}
+                aria-current={isExploreActive ? 'page' : undefined}
+              >
+                Radar Map
+              </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              className={`nav-btn ${isProfileActive ? 'active' : ''}`}
-              onClick={() => handleNav(user ? '#/profile' : '#/login')}
-              aria-current={isProfileActive ? 'page' : undefined}
-            >
-              Profile
-            </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`nav-btn ${isRandomActive ? 'active' : ''}`}
+                onClick={() => handleNav('#/random')}
+                aria-current={isRandomActive ? 'page' : undefined}
+              >
+                Random
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className={`nav-btn ${isCommunitiesActive ? 'active' : ''}`}
+                onClick={() => handleNav('#/communities')}
+                aria-current={isCommunitiesActive ? 'page' : undefined}
+              >
+                Chapters
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className={`nav-btn ${isGuideActive ? 'active' : ''}`}
+                onClick={() => handleNav('#/guide')}
+                aria-current={isGuideActive ? 'page' : undefined}
+              >
+                Field Manual
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className={`nav-btn ${isProfileActive ? 'active' : ''}`}
+                onClick={() => handleNav(user ? '#/profile' : '#/login')}
+                aria-current={isProfileActive ? 'page' : undefined}
+              >
+                Profile
+              </button>
+            </div>
           </div>
-        </div>
 
-        {/* Center-Right Cluster: Quick Search Button & Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-          {/* Tailwind-docs-style Quick Search Button */}
-          <button
-            ref={searchTriggerRef}
-            type="button"
-            className="nav-search-trigger"
-            onClick={() => setCommandModalOpen(true)}
-            aria-label="Search oddities, cities, chapters (Command K)"
-            title="Search oddities, cities, chapters (⌘K)"
-          >
-            <span style={{ fontSize: '0.85rem' }} aria-hidden="true">🔍</span>
-            <span className="desktop-only" style={{ maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              Search oddities, cities...
-            </span>
-            <kbd className="tw-kbd" style={{ fontSize: '10px', padding: '1px 5px', marginLeft: '2px' }}>
-              ⌘K
-            </kbd>
-          </button>
+          {/* Center-Right Cluster: Quick Search Button & Actions */}
+          <div className="nav-actions-cluster">
+            {/* Tailwind-docs-style Quick Search Button */}
+            <button
+              ref={searchTriggerRef}
+              type="button"
+              className="nav-search-trigger"
+              onClick={() => setCommandModalOpen(true)}
+              aria-label="Search oddities, cities, chapters (Command K)"
+              title="Search oddities, cities, chapters (⌘K)"
+            >
+              <span style={{ fontSize: '0.85rem' }} aria-hidden="true">🔍</span>
+              <span className="desktop-only nav-search-label" style={{ maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Search oddities, cities...
+              </span>
+              <kbd className="tw-kbd" style={{ fontSize: '10px', padding: '1px 5px', marginLeft: '2px' }}>
+                ⌘K
+              </kbd>
+            </button>
           {/* Auth State Cluster */}
           {user ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -910,6 +911,7 @@ export function Navbar({ currentRoute = '#/home', navigate }) {
           >
             {mobileMenuOpen ? '✕' : '☰'}
           </button>
+          </div>
         </div>
       </nav>
 

@@ -199,7 +199,9 @@ export function ProfilePage({ username: propUsername, navigate }) {
             {profile.avatarUrl ? (
               <img src={profile.avatarUrl} alt={profile.username} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
             ) : (
-              <span>{(profile.username || '?')[0].toUpperCase()}</span>
+              <div className="scout-avatar-fallback">
+                {(profile.username || '?')[0].toUpperCase()}
+              </div>
             )}
           </div>
 

@@ -82,8 +82,8 @@ export const THEME_PRESETS = {
       '--bg-elevated': '#FFF3E0',
       '--bg-highlight': '#FFF8E1',
       '--text-primary': '#1A1814',
-      '--text-secondary': '#6E675F',
-      '--text-muted': '#6E675F',
+      '--text-secondary': '#524C46',
+      '--text-muted': '#655E56',
       '--text-on-accent': '#FFFFFF',
       '--accent-primary': '#FF6F00',
       '--accent-secondary': '#FFB300',
@@ -251,10 +251,45 @@ export const THEME_PRESETS = {
 };
 
 export const FONT_OPTIONS = [
-  { id: 'sans', name: 'Plus Jakarta Sans', stack: 'var(--font-sans, "Plus Jakarta Sans", sans-serif)' },
-  { id: 'mono', name: 'JetBrains Mono', stack: 'var(--font-mono, monospace)' },
-  { id: 'zine', name: 'Field Notes', stack: 'var(--font-zine, monospace)' },
-  { id: 'serif', name: 'Editorial Serif', stack: 'var(--font-serif, serif)' },
+  {
+    id: 'sans',
+    name: 'Plus Jakarta Sans',
+    stack: "'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+  },
+  {
+    id: 'mono',
+    name: 'JetBrains Mono',
+    stack: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+  },
+  {
+    id: 'zine',
+    name: 'Field Notes',
+    stack: "'Courier New', Courier, monospace",
+  },
+  {
+    id: 'serif',
+    name: 'Editorial Serif',
+    stack: "'Newsreader', Georgia, Cambria, 'Times New Roman', Times, serif",
+  },
+];
+
+const MANAGED_INLINE_COLOR_VARS = [
+  '--bg-primary',
+  '--bg-surface',
+  '--bg-elevated',
+  '--bg-highlight',
+  '--text-primary',
+  '--text-secondary',
+  '--text-muted',
+  '--text-on-accent',
+  '--accent-primary',
+  '--accent-secondary',
+  '--accent-cta',
+  '--border-color',
+  '--border-accent',
+  '--accent',
+  '--color-primary',
+  '--color-secondary',
 ];
 
 const STORAGE_KEY_V1 = 'oddspot_theme_v2';
@@ -384,13 +419,18 @@ export function ThemeProvider({ children }) {
   useEffect(() => {
     const root = document.documentElement;
 
-    // Set theme attribute and classes
+    // Set theme attribute and classes so [data-theme='...'] CSS tokens apply cleanly
     root.setAttribute('data-theme', themeState.preset);
     root.classList.remove(...THEMES.map((t) => `theme-${t.id}`));
     root.classList.add(`theme-${themeState.preset}`);
 
-    // Apply color CSS variables
-    for (const [varName, colorVal] of Object.entries(effectiveColors)) {
+    // Clear all managed inline color overrides first so preset defaults never leak across themes
+    for (const varName of MANAGED_INLINE_COLOR_VARS) {
+      root.style.removeProperty(varName);
+    }
+
+    // Apply only explicit custom user color overrides inline
+    for (const [varName, colorVal] of Object.entries(themeState.overrides || {})) {
       if (isValidHexColor(colorVal)) {
         root.style.setProperty(varName, colorVal);
         // Aliases for seamless backward compatibility across components
@@ -404,18 +444,24 @@ export function ThemeProvider({ children }) {
       }
     }
 
-    // Apply font variables
+    // Apply heading & body typography without overwriting base --font-sans token
     const fontObj = FONT_OPTIONS.find((f) => f.id === effectiveFont) || FONT_OPTIONS[0];
-    root.style.setProperty('--font-heading', fontObj.stack);
-    root.style.setProperty('--font-sans', fontObj.stack);
+    const sansStack = FONT_OPTIONS[0].stack;
+    if (effectiveFont === 'serif') {
+      root.style.setProperty('--font-heading', fontObj.stack);
+      root.style.setProperty('--font-body', sansStack);
+    } else {
+      root.style.setProperty('--font-heading', fontObj.stack);
+      root.style.setProperty('--font-body', fontObj.stack);
+    }
 
-    // Apply neon glow
+    // Apply neon glow only when enabled, otherwise let theme token govern
     if (effectiveGlow) {
       const glowColor = effectiveColors['--accent-primary'] || '#FF6F00';
       root.style.setProperty('--accent-glow', `0 0 15px ${glowColor}`);
       root.classList.add('glow-enabled');
     } else {
-      root.style.setProperty('--accent-glow', 'none');
+      root.style.removeProperty('--accent-glow');
       root.classList.remove('glow-enabled');
     }
 

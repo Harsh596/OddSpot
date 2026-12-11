@@ -119,8 +119,8 @@ export function Login({ navigate }) {
         <div
           className="demo-credentials-banner"
           style={{
-            background: '#FFF7ED',
-            border: '1px solid #FED7AA',
+            background: 'var(--advisory-bg, #FFF7ED)',
+            border: '1px solid var(--advisory-border, #FED7AA)',
             borderRadius: '8px',
             padding: '10px 12px',
             marginBottom: '16px',
@@ -130,7 +130,7 @@ export function Login({ navigate }) {
             style={{
               fontSize: '11px',
               fontWeight: 700,
-              color: '#9A3412',
+              color: 'var(--advisory-text, #9A3412)',
               textTransform: 'uppercase',
               letterSpacing: '0.04em',
               marginBottom: '6px',
@@ -149,9 +149,9 @@ export function Login({ navigate }) {
                 fontSize: '12px',
                 fontWeight: 600,
                 borderRadius: '9999px',
-                border: '1px solid #FDBA74',
-                background: '#FFFFFF',
-                color: '#C2410C',
+                border: '1px solid var(--btn-secondary-border, #FDBA74)',
+                background: 'var(--btn-secondary-bg, #FFFFFF)',
+                color: 'var(--accent-text, #C2410C)',
                 cursor: 'pointer',
               }}
             >
@@ -167,9 +167,9 @@ export function Login({ navigate }) {
                 fontSize: '12px',
                 fontWeight: 600,
                 borderRadius: '9999px',
-                border: '1px solid #FDBA74',
-                background: '#FFFFFF',
-                color: '#C2410C',
+                border: '1px solid var(--btn-secondary-border, #FDBA74)',
+                background: 'var(--btn-secondary-bg, #FFFFFF)',
+                color: 'var(--accent-text, #C2410C)',
                 cursor: 'pointer',
               }}
             >
@@ -185,9 +185,9 @@ export function Login({ navigate }) {
                 fontSize: '12px',
                 fontWeight: 600,
                 borderRadius: '9999px',
-                border: '1px solid #FDBA74',
-                background: '#FFFFFF',
-                color: '#C2410C',
+                border: '1px solid var(--btn-secondary-border, #FDBA74)',
+                background: 'var(--btn-secondary-bg, #FFFFFF)',
+                color: 'var(--accent-text, #C2410C)',
                 cursor: 'pointer',
               }}
             >
