@@ -8,14 +8,12 @@
   --code-bg: var(--bg-elevated);
   --accent: var(--accent-primary);
   --accent-bg: var(--accent-subtle);
-  --accent-border: var(--accent-border);
   --sans: var(--font-body);
   --heading: var(--font-heading);
   --mono: var(--font-mono);
   --shadow: var(--shadow-card);
 
   font: 16px/150% var(--font-body);
-  color-scheme: light dark;
   color: var(--text-primary);
   background: var(--bg-primary);
   font-synthesis: none;
@@ -35,7 +33,7 @@ body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
   min-height: 100vh;
-  font-family: var(--font-sans);
+  font-family: var(--font-body);
   transition: background-color var(--transition-normal), color var(--transition-normal);
 }
 
@@ -63,8 +61,6 @@ body {
 
 #root {
   width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
   min-height: 100vh;
   display: flex;
   flex-direction: column;

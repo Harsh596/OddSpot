@@ -174,27 +174,29 @@ function AppShell() {
         }}
       />
 
-      <footer className="footer" style={{ borderTop: '1px solid var(--border-subtle, #ECE7DF)', background: 'var(--bg-surface, #FFFFFF)', marginTop: 'auto' }}>
-        <div className="footer-content" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', width: '100%', maxWidth: '1400px', margin: '0 auto', padding: '1.75rem 1.25rem' }}>
-          <div className="footer-left">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.35rem' }}>
-              <span style={{ fontSize: '1.15rem' }}>👁</span>
-              <strong style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>OddSpot</strong>
-              <span style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono, monospace)', background: 'var(--bg-elevated, #FFF7ED)', border: '1px solid var(--border-subtle, #ECE7DF)', padding: '2px 6px', borderRadius: '4px', color: 'var(--text-muted)', fontWeight: 600 }}>
-                v2.4-FIELD
-              </span>
+      {pageKey !== 'explore' && (
+        <footer className="footer">
+          <div className="footer-content">
+            <div className="footer-left">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.35rem' }}>
+                <span style={{ fontSize: '1.15rem' }}>👁</span>
+                <strong style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>OddSpot</strong>
+                <span style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono, monospace)', background: 'var(--bg-elevated, #FFF7ED)', border: '1px solid var(--border-subtle, #ECE7DF)', padding: '2px 6px', borderRadius: '4px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  v2.4-FIELD
+                </span>
+              </div>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary, #524C46)' }}>
+                Oddspot · A location-based log of the weird, bizarre, and overlooked. All rights reserved.
+              </p>
             </div>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary, #524C46)' }}>
-              Oddspot · A location-based log of the weird, bizarre, and overlooked. All rights reserved.
-            </p>
+            <div className="footer-links">
+              <a href="#/guide">Field Code of Conduct</a>
+              <a href="#/settings">Contrast Verification</a>
+              <a href="#/guide">API Spec</a>
+            </div>
           </div>
-          <div className="footer-links" style={{ display: 'flex', gap: '1.5rem', fontSize: '0.8125rem' }}>
-            <a href="#/guide" style={{ color: 'var(--text-secondary, #524C46)', textDecoration: 'none' }}>Field Code of Conduct</a>
-            <a href="#/settings" style={{ color: 'var(--text-secondary, #524C46)', textDecoration: 'none' }}>Contrast Verification</a>
-            <a href="#/guide" style={{ color: 'var(--text-secondary, #524C46)', textDecoration: 'none' }}>API Spec</a>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      )}
     </div>
   );
 }

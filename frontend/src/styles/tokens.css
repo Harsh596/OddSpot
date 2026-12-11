@@ -69,6 +69,7 @@
      DEFAULT THEME: SUNBURST (WARM ORANGE / AMBER / WHITE ARCHITECTURAL)
      ========================================================================== */
   --theme-name: 'sunburst';
+  color-scheme: light;
 
   /* Surfaces */
   --bg-primary: #FFFDF9;
@@ -206,55 +207,12 @@
 }
 
 /* ==========================================================================
-   THEME 2: Golden Hour (Amber, Honey & Soft Cream)
-   ========================================================================== */
-[data-theme='golden-hour'] {
-  --theme-name: 'golden-hour';
-  --bg-primary: #FFF8E7;
-  --bg-surface: #FFFFFF;
-  --bg-subtle: #FDF3DC;
-  --bg-elevated: #FFECC7;
-  --bg-highlight: #FFF3D0;
-  --bg-glass: rgba(255, 248, 231, 0.88);
-  --bg-overlay: rgba(38, 28, 18, 0.65);
-  --bg-hero-glow: radial-gradient(65% 420px at 50% 0%, rgba(255, 160, 0, 0.18) 0%, rgba(245, 124, 0, 0.07) 48%, transparent 100%);
-
-  --text-primary: #261C12;
-  --text-secondary: #5C4B3A;
-  --text-muted: #6B5B49;
-  --text-inverse: #FFFFFF;
-  --text-on-amber: #261C12;
-  --text-on-accent: #FFFFFF;
-
-  --accent-primary: #F57C00;
-  --accent-secondary: #FFA000;
-  --accent-cta: #B45309;
-  --accent-cta-hover: #92400E;
-  --accent-text: #92400E;
-  --accent-subtle: #FFECC7;
-  --accent-highlight: #FFF3D0;
-  --accent-border: #FFD54F;
-  --accent-ring: rgba(245, 124, 0, 0.25);
-  --accent-glow: 0 4px 18px rgba(245, 124, 0, 0.25);
-
-  --border-color: #E8DBC9;
-  --border-subtle: #ECE1D1;
-  --border-strong: #D4C3AC;
-  --border-focus: #EA580C;
-  --border-accent: #FFD54F;
-  --border-grid: #ECE1D1;
-
-  --shadow-card: 0 1px 3px rgba(38, 28, 18, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.8) inset;
-  --shadow-card-hover: 0 12px 28px -6px rgba(245, 124, 0, 0.14), 0 4px 10px -2px rgba(38, 28, 18, 0.04);
-}
-
-/* ==========================================================================
-/* ==========================================================================
-   THEME 2: Parchment Ledger (Sepia Paper / Archival Research)
+   THEME 2: Golden Hour / Parchment Ledger (Sepia Paper / Archival Research)
    ========================================================================== */
 [data-theme='golden-hour'],
 [data-theme='parchment-ledger'] {
   --theme-name: 'parchment-ledger';
+  color-scheme: light;
   --bg-primary: #F7F4EB;
   --bg-surface: #FFFFFF;
   --bg-subtle: #EFE9D9;
@@ -344,8 +302,8 @@
   --input-text: #1C1917;
   --input-border: #DFD7C8;
 
-  --shadow-card: 2px 2px 0 #1C1917;
-  --shadow-card-hover: 4px 4px 0 #1C1917;
+  --shadow-card: 0 1px 3px rgba(28, 25, 23, 0.08);
+  --shadow-card-hover: 0 10px 24px -6px rgba(180, 83, 9, 0.14);
 }
 
 /* ==========================================================================
@@ -355,6 +313,7 @@
 [data-theme='field-zine'],
 [data-theme='basalt-core'] {
   --theme-name: 'field-zine';
+  color-scheme: light;
   --bg-primary: #F4F1EA;
   --bg-surface: #FFFFFF;
   --bg-subtle: #EAE5DC;
@@ -454,6 +413,7 @@
 [data-theme='cryptid-moss'],
 [data-theme='ochre-quarry'] {
   --theme-name: 'cryptid-moss';
+  color-scheme: light;
   --bg-primary: #F2F5ED;
   --bg-surface: #FFFFFF;
   --bg-subtle: #E6EBDD;
@@ -553,6 +513,7 @@
 [data-theme='nocturnal-phosphor'],
 [data-theme='verdigris-copper'] {
   --theme-name: 'nocturnal-phosphor';
+  color-scheme: dark;
   --bg-primary: #111A16;
   --bg-surface: #19241F;
   --bg-subtle: #212E28;
@@ -653,6 +614,7 @@
 [data-theme='obsidian-ember'],
 [data-theme='azimuth-crimson'] {
   --theme-name: 'obsidian-ember';
+  color-scheme: dark;
   --bg-primary: #12100E;
   --bg-surface: #1C1916;
   --bg-subtle: #24201B;
@@ -753,6 +715,7 @@
 [data-theme='subterranean-crypt'],
 [data-theme='herbarium-moss'] {
   --theme-name: 'subterranean-crypt';
+  color-scheme: dark;
   --bg-primary: #0F141C;
   --bg-surface: #17202A;
   --bg-subtle: #1F2B38;
@@ -852,6 +815,7 @@
 [data-theme='sonar-midnight'],
 [data-theme='slate-fog'] {
   --theme-name: 'sonar-midnight';
+  color-scheme: dark;
   --bg-primary: #0C1017;
   --bg-surface: #131A24;
   --bg-subtle: #1B2432;

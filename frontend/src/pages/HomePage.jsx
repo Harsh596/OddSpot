@@ -281,12 +281,11 @@ export function HomePage({ navigate }) {
 
   return (
     <div className="home-page-container">
-      {/* 1. Architectural Hero Section with exposed grid & crosshairs */}
+      {/* 1. Clean Editorial Hero Section */}
       <section
-        className="tw-grid-section tw-card"
         style={{
-          margin: '1.5rem 0 2rem',
-          padding: '2.5rem 2rem',
+          margin: '1.25rem 0 2.25rem',
+          padding: 'clamp(1.75rem, 3.5vw, 2.75rem)',
           borderRadius: '16px',
           border: '1px solid var(--border-subtle, #ECE7DF)',
           background: 'var(--bg-surface, #FFFFFF)',
@@ -297,34 +296,27 @@ export function HomePage({ navigate }) {
           position: 'relative',
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', maxWidth: '820px' }}>
-          {/* Monospace kicker pill */}
-          <div>
-            <span
-              className="tw-kicker"
-              style={{
-                fontSize: '11px',
-                padding: '3px 10px',
-                borderRadius: '6px',
-                background: 'var(--bg-elevated, #FFF7ED)',
-                color: 'var(--accent-primary, #FF6F00)',
-                border: '1px solid var(--border-subtle, #ECE7DF)',
-                fontFamily: 'var(--font-mono, monospace)',
-                fontWeight: 600,
-                letterSpacing: '0.06em',
-              }}
-            >
-              [ FIELD DISPATCH INDEX · LIVE GEOSPATIAL LOG ]
-            </span>
-          </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', maxWidth: '780px' }}>
+          <span
+            style={{
+              fontFamily: 'var(--font-mono, monospace)',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              letterSpacing: '0.09em',
+              textTransform: 'uppercase',
+              color: 'var(--accent-text, #B45309)',
+            }}
+          >
+            FIELD DISPATCH · LIVE GEOSPATIAL LOG
+          </span>
 
           <h1
             style={{
               margin: 0,
-              fontSize: 'clamp(1.85rem, 3.5vw, 3rem)',
+              fontSize: 'clamp(1.85rem, 3.5vw, 2.85rem)',
               fontFamily: 'var(--font-heading, "Plus Jakarta Sans", sans-serif)',
               fontWeight: 800,
-              letterSpacing: '-0.035em',
+              letterSpacing: '-0.03em',
               lineHeight: 1.15,
               color: 'var(--text-primary, #18181B)',
             }}
@@ -338,7 +330,7 @@ export function HomePage({ navigate }) {
               color: 'var(--text-secondary, #524C46)',
               fontSize: '1rem',
               lineHeight: 1.6,
-              maxWidth: '680px',
+              maxWidth: '640px',
             }}
           >
             Oddities advance from City to Country status through community Oddometer scoring,
@@ -346,7 +338,7 @@ export function HomePage({ navigate }) {
           </p>
         </div>
 
-        {/* Action Row & City Quick Teleports */}
+        {/* Action Row */}
         <div
           style={{
             display: 'flex',
@@ -354,7 +346,7 @@ export function HomePage({ navigate }) {
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: '1rem',
-            paddingTop: '0.75rem',
+            paddingTop: '1rem',
             borderTop: '1px solid var(--border-subtle, #ECE7DF)',
           }}
         >
@@ -370,12 +362,9 @@ export function HomePage({ navigate }) {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '8px',
-                borderRadius: '8px',
+                borderRadius: '10px',
+                minHeight: '42px',
                 cursor: 'pointer',
-                background: 'var(--accent-cta, #B83818)',
-                color: 'var(--text-on-accent, #FFFFFF)',
-                border: 'none',
-                boxShadow: '0 2px 8px rgba(184, 56, 24, 0.35)',
               }}
             >
               <span>📍</span>
@@ -393,7 +382,8 @@ export function HomePage({ navigate }) {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '8px',
-                borderRadius: '8px',
+                borderRadius: '10px',
+                minHeight: '42px',
                 cursor: 'pointer',
               }}
             >
@@ -401,7 +391,6 @@ export function HomePage({ navigate }) {
               <span>Open Live Radar</span>
             </button>
           </div>
-
         </div>
       </section>
 
@@ -413,6 +402,8 @@ export function HomePage({ navigate }) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '8px',
               marginBottom: '1rem',
             }}
           >
@@ -540,7 +531,8 @@ export function HomePage({ navigate }) {
                       width: '32px',
                       height: '32px',
                       borderRadius: '8px',
-                      background: 'rgba(255, 255, 255, 0.92)',
+                      background: 'var(--bg-surface, #FFFFFF)',
+                      color: 'var(--text-primary, #18181B)',
                       border: '1px solid var(--border-subtle, #ECE7DF)',
                       display: 'flex',
                       alignItems: 'center',
@@ -722,7 +714,7 @@ export function HomePage({ navigate }) {
                           style={{
                             fontSize: '10px',
                             fontWeight: 700,
-                            color: spot.tier === 'country' ? '#FF6F00' : 'var(--text-secondary, #524C46)',
+                            color: spot.tier === 'country' ? 'var(--accent-text, #B45309)' : 'var(--text-secondary, #524C46)',
                           }}
                         >
                           {(spot.tier || 'city').toUpperCase()} TIER
@@ -881,8 +873,8 @@ export function HomePage({ navigate }) {
               {displayedPosts.length} oddity spots
             </span>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <label htmlFor="home-sort" style={{ color: 'var(--text-secondary, #524C46)', fontSize: '0.8125rem', fontWeight: 600 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <label htmlFor="home-sort" className="inline-label" style={{ color: 'var(--text-secondary, #524C46)', fontSize: '0.8125rem', fontWeight: 600, whiteSpace: 'nowrap' }}>
                 Sort:
               </label>
               <select
@@ -890,6 +882,8 @@ export function HomePage({ navigate }) {
                 value={sortOption}
                 onChange={(e) => setSortOption(e.target.value)}
                 style={{
+                  width: 'auto',
+                  minWidth: '155px',
                   padding: '6px 10px',
                   borderRadius: '8px',
                   background: 'var(--bg-surface, #FFFFFF)',
@@ -1374,12 +1368,14 @@ export function HomePage({ navigate }) {
                     )}
                   </div>
 
-                  {/* Card Footer: OddometerPill + 40px Upvote/Downvote Pill Bar */}
+                  {/* Card Footer: OddometerPill + Upvote/Downvote Pill Bar */}
                   <div
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '8px',
                       paddingTop: '10px',
                       borderTop: '1px solid var(--border-subtle, #ECE7DF)',
                       marginTop: '6px',
@@ -1393,7 +1389,7 @@ export function HomePage({ navigate }) {
                       size="sm"
                     />
 
-                    {/* Upvote/Downvote Pill Bar with min-height: 40px */}
+                    {/* Upvote/Downvote Pill Bar */}
                     <div
                       style={{
                         display: 'flex',
@@ -1402,7 +1398,8 @@ export function HomePage({ navigate }) {
                         border: '1px solid var(--border-subtle, #ECE7DF)',
                         borderRadius: '8px',
                         overflow: 'hidden',
-                        minHeight: '40px',
+                        minHeight: '36px',
+                        flexShrink: 0,
                       }}
                     >
                       <button
@@ -1410,8 +1407,8 @@ export function HomePage({ navigate }) {
                         onClick={(e) => handleVote(post._id, 1, e)}
                         aria-label="Upvote spot"
                         style={{
-                          height: '40px',
-                          padding: '0 10px',
+                          height: '36px',
+                          padding: '0 8px',
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '4px',
@@ -1421,7 +1418,8 @@ export function HomePage({ navigate }) {
                           borderRight: '1px solid var(--border-subtle, #ECE7DF)',
                           cursor: 'pointer',
                           fontWeight: 700,
-                          fontSize: '0.8125rem',
+                          fontSize: '0.8rem',
+                          whiteSpace: 'nowrap',
                           transition: 'all 120ms ease',
                         }}
                       >
@@ -1434,8 +1432,8 @@ export function HomePage({ navigate }) {
                         onClick={(e) => handleVote(post._id, -1, e)}
                         aria-label="Downvote spot"
                         style={{
-                          height: '40px',
-                          padding: '0 10px',
+                          height: '36px',
+                          padding: '0 8px',
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '4px',
@@ -1445,7 +1443,8 @@ export function HomePage({ navigate }) {
                           borderRight: '1px solid var(--border-subtle, #ECE7DF)',
                           cursor: 'pointer',
                           fontWeight: 700,
-                          fontSize: '0.8125rem',
+                          fontSize: '0.8rem',
+                          whiteSpace: 'nowrap',
                           transition: 'all 120ms ease',
                         }}
                       >
@@ -1455,14 +1454,15 @@ export function HomePage({ navigate }) {
 
                       <span
                         style={{
-                          height: '40px',
-                          padding: '0 10px',
+                          height: '36px',
+                          padding: '0 8px',
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '4px',
                           fontSize: '0.75rem',
                           color: 'var(--text-muted, #655E56)',
                           fontWeight: 600,
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         <span>💬</span>

@@ -5,19 +5,19 @@
 
 .settings-palette-page {
   width: 100%;
-  max-width: 1640px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 1.25rem 2rem 4rem;
+  padding: 1.5rem 2rem 4rem;
   box-sizing: border-box;
   font-family: var(--font-body, 'Plus Jakarta Sans', sans-serif);
   color: var(--text-primary);
-  background: var(--bg-canvas);
+  background: transparent;
 }
 
 @media (min-width: 1800px) {
   .settings-palette-page {
-    max-width: 1800px;
-    padding: 1.5rem 3rem 5rem;
+    max-width: 1440px;
+    padding: 1.75rem 2.5rem 5rem;
   }
 }
 
@@ -122,11 +122,12 @@
 }
 
 .active-config-indicator {
-  display: flex;
-  flex-direction: column;
-  font-family: var(--font-mono, 'JetBrains Mono', monospace);
-  font-size: 10px;
-  color: var(--text-muted);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent-primary, #FF6F00);
+  box-shadow: 0 0 0 3px var(--accent-subtle, #FFF7ED);
+  flex-shrink: 0;
 }
 
 .active-config-name {
@@ -716,6 +717,12 @@
 .css-selector { color: #38BDF8; font-weight: 700; }
 .css-prop { color: #A7F3D0; }
 .css-val { color: #FCD34D; }
+
+@media (max-width: 1180px) {
+  .palette-eight-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
 
 @media (max-width: 900px) {
   .palette-eight-grid {

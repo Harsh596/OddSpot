@@ -173,7 +173,7 @@ export function Signup({ navigate }) {
                 style={{
                   height: '4px',
                   width: '100%',
-                  background: '#E4E4E7',
+                  background: 'var(--border-subtle, #E4E4E7)',
                   borderRadius: '2px',
                   overflow: 'hidden',
                 }}
@@ -258,8 +258,10 @@ export function Signup({ navigate }) {
         {/* Age Confirmation Guard */}
         <div style={{ margin: '8px 0 12px' }}>
           <label
+            className="inline-label"
             style={{
               display: 'flex',
+              flexDirection: 'row',
               alignItems: 'flex-start',
               gap: '10px',
               fontSize: '13px',
@@ -272,7 +274,7 @@ export function Signup({ navigate }) {
               checked={ageConfirmed}
               onChange={(e) => setAgeConfirmed(e.target.checked)}
               required
-              style={{ marginTop: '2px' }}
+              style={{ marginTop: '3px' }}
             />
             <span>
               <strong>I confirm I am at least 13 years old</strong> and agree to the Oddspot Field Scout Code of Conduct.

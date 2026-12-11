@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
 import { OddspotMap } from '../components/map/OddspotMap';
 import { LoadingSkeleton, EmptyState, ErrorBanner } from '../components/ui/StatusViews';
 import { CAMPUS_CONFIG, CAMPUS_SECTORS, getExplorePresets } from '../config/campus';
@@ -46,7 +45,6 @@ const ALL_EXPLORE_PRESETS = getExplorePresets(PRESET_CITIES);
  */
 export function ExplorePage({ navigate }) {
   const { user } = useAuth();
-  const { theme, setTheme } = useTheme();
 
   // Location state (defaults to configured campus center if VITE_CAMPUS_* env is set)
   const [coords, setCoords] = useState({ lat: CAMPUS_CONFIG.lat, lng: CAMPUS_CONFIG.lng });
@@ -102,9 +100,48 @@ export function ExplorePage({ navigate }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Selection & Local voting
+  // Selection, Bookmarking & Sharing
   const [selectedPostId, setSelectedPostId] = useState(null);
   const [_votedPosts, setVotedPosts] = useState({});
+  const [copiedPostId, setCopiedPostId] = useState(null);
+  const [savedSpots, setSavedSpots] = useState(() => {
+    try {
+      const raw = localStorage.getItem('oddspot_saved_spots');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const handleToggleSave = (postId, e) => {
+    e?.stopPropagation();
+    setSavedSpots((prev) => {
+      const isSaved = prev.includes(postId);
+      const next = isSaved ? prev.filter((id) => id !== postId) : [...prev, postId];
+      try {
+        localStorage.setItem('oddspot_saved_spots', JSON.stringify(next));
+      } catch {
+        // Storage disabled or quota exceeded
+      }
+      return next;
+    });
+  };
+
+  const handleShareSpot = async (post, e) => {
+    e?.stopPropagation();
+    const url = `${window.location.origin}/#/post/${post._id}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else if (navigator.share) {
+        await navigator.share({ title: post.title, url });
+      }
+      setCopiedPostId(post._id);
+      setTimeout(() => setCopiedPostId((cur) => (cur === post._id ? null : cur)), 2000);
+    } catch {
+      // Clipboard or share cancelled
+    }
+  };
 
   // Category scroll container ref
   const _categoryScrollRef = useRef(null);
@@ -369,7 +406,7 @@ export function ExplorePage({ navigate }) {
   }, [filteredPosts, selectedPostId]);
 
   return (
-    <div className="explore-page-container" style={{ width: '100%', margin: 0, padding: 0 }}>
+    <div className="explore-page-container">
       {/* Top Radar Context Ribbon */}
       <div
         className="telemetry-ribbon"
@@ -389,7 +426,7 @@ export function ExplorePage({ navigate }) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          <span style={{ color: '#DC2626', fontSize: '11px' }}>●</span>
+          <span style={{ color: '#10B981', fontSize: '11px' }}>●</span>
           <strong style={{ color: 'var(--text-primary, #18181B)', letterSpacing: '0.06em' }}>RADAR ACTIVE</strong>
           <span style={{ color: 'var(--text-secondary, #524C46)' }}>
             LAT {Number(coords?.lat ?? 12.9716).toFixed(4)}° · LON {Number(coords?.lng ?? 77.5946).toFixed(4)}°
@@ -398,41 +435,23 @@ export function ExplorePage({ navigate }) {
           <span>RADIUS: {Math.round(radius / 1000)} km · {totalNearby} NEARBY</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          <span style={{ color: 'var(--text-muted, #655E56)', textTransform: 'uppercase', fontSize: '10.5px' }}>PALETTE SUITE:</span>
-          <span
-            onClick={() => setTheme('sunburst')}
-            style={{
-              cursor: 'pointer',
-              color: theme === 'sunburst' ? 'var(--accent-cta, #C2410C)' : 'var(--text-secondary, #524C46)',
-              fontWeight: theme === 'sunburst' ? 800 : 500,
-            }}
-          >
-            ● Sunburst {theme === 'sunburst' ? 'ACTIVE' : ''}
-          </span>
-          <span style={{ opacity: 0.35 }}>|</span>
-          <span
-            onClick={() => setTheme('nocturnal-phosphor')}
-            style={{
-              cursor: 'pointer',
-              color: theme === 'nocturnal-phosphor' ? '#10B981' : 'var(--text-secondary, #524C46)',
-              fontWeight: theme === 'nocturnal-phosphor' ? 800 : 500,
-            }}
-          >
-            ● Night Radar
-          </span>
-          <span style={{ opacity: 0.35 }}>|</span>
-          <span
-            onClick={() => setTheme('field-zine')}
-            style={{
-              cursor: 'pointer',
-              color: theme === 'field-zine' ? '#D95D00' : 'var(--text-secondary, #524C46)',
-              fontWeight: theme === 'field-zine' ? 800 : 500,
-            }}
-          >
-            ● Field Zine
-          </span>
-        </div>
+        <button
+          type="button"
+          onClick={() => navigate('#/settings')}
+          style={{
+            background: 'var(--btn-secondary-bg, #FFFFFF)',
+            border: '1px solid var(--btn-secondary-border, #ECE7DF)',
+            borderRadius: '6px',
+            padding: '3px 10px',
+            fontSize: '11px',
+            fontFamily: 'var(--font-mono, monospace)',
+            fontWeight: 600,
+            color: 'var(--btn-secondary-text, var(--text-primary))',
+            cursor: 'pointer',
+          }}
+        >
+          🎨 Display &amp; Theme
+        </button>
       </div>
 
       {/* GPS Notice Banner (non-blocking) */}
@@ -465,33 +484,10 @@ export function ExplorePage({ navigate }) {
 
       {error && <ErrorBanner message={error} onDismiss={() => setError('')} />}
 
-      {/* Main Split View: Left List + Right Map matching Screenshot 1 */}
-      <div
-        className="explore-split-view"
-        style={{
-          display: 'flex',
-          height: 'calc(100vh - 105px)',
-          width: '100%',
-          overflow: 'hidden',
-          background: 'var(--bg-primary, #FFFDF9)',
-        }}
-      >
+      {/* Main Split View: Left List + Right Map */}
+      <div className="explore-split-view">
         {/* Left Column (Radar Dispatches & Controls) */}
-        <div
-          className="explore-left-pane"
-          style={{
-            width: '440px',
-            minWidth: '360px',
-            maxWidth: '460px',
-            height: '100%',
-            display: 'flex',
-            flexDirection: 'column',
-            background: 'var(--bg-surface, #FFFFFF)',
-            borderRight: '1px solid var(--border-subtle, #ECE7DF)',
-            overflow: 'hidden',
-            flexShrink: 0,
-          }}
-        >
+        <div className="explore-left-pane">
           {/* Top Controls Box: Universal Search + "+ Filters" */}
           <div
             style={{
@@ -504,7 +500,7 @@ export function ExplorePage({ navigate }) {
             }}
           >
             {/* Top Row: Coordinates & Post Action */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span
                   style={{
@@ -572,18 +568,18 @@ export function ExplorePage({ navigate }) {
                   type="button"
                   onClick={() => navigate('#/create')}
                   style={{
-                    background: '#B83818',
-                    color: '#FFFFFF',
+                    background: 'var(--accent-cta, #C2410C)',
+                    color: 'var(--text-on-accent, #FFFFFF)',
                     border: 'none',
                     borderRadius: '6px',
-                    padding: '5px 10px',
-                    fontSize: '11px',
+                    padding: '6px 11px',
+                    fontSize: '11.5px',
                     fontWeight: 700,
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '4px',
-                    boxShadow: '0 2px 6px rgba(184, 56, 24, 0.35)',
+                    boxShadow: 'var(--shadow-sm)',
                     whiteSpace: 'nowrap',
                   }}
                   title="Document a new oddity in this sector"
@@ -1164,10 +1160,10 @@ export function ExplorePage({ navigate }) {
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <div style={{ background: 'var(--badge-gold-bg)', color: 'var(--badge-gold-text)', border: '1px solid var(--badge-gold-border)', padding: '2px 6px', borderRadius: '3px', fontWeight: 900, fontFamily: 'var(--font-mono, monospace)', fontSize: '11px' }}>
-                          ODD: {post.meter?.score ?? 85}
+                          ODD: {post.meter?.score ?? 0}
                         </div>
-                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono, monospace)' }}>
-                          99th Percentile
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono, monospace)', fontWeight: 700 }}>
+                          {(post.tier || 'city').toUpperCase()}
                         </span>
                       </div>
                     </div>
@@ -1188,20 +1184,22 @@ export function ExplorePage({ navigate }) {
                     </h3>
 
                     {/* Excerpt */}
-                    <p
-                      style={{
-                        margin: 0,
-                        fontSize: '0.8125rem',
-                        color: 'var(--text-secondary, #524C46)',
-                        lineHeight: 1.45,
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {post.body ? post.body.replace(/[#*`_]/g, '').slice(0, 140) + '...' : 'Aerial roots grow through an abandoned masonry transformer booth, creating acoustic resonances.'}
-                    </p>
+                    {post.body && (
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: '0.8125rem',
+                          color: 'var(--text-secondary, #524C46)',
+                          lineHeight: 1.45,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {post.body.replace(/[#*`_]/g, '').slice(0, 140)}
+                      </p>
+                    )}
 
                     {/* Photograph with overlay badge */}
                     {post.images && post.images.length > 0 && (
@@ -1229,17 +1227,19 @@ export function ExplorePage({ navigate }) {
                             gap: '4px',
                           }}
                         >
-                          <span>📷 Verified Field Photograph · Scout @{post.authorId?.username || 'karan_v'}</span>
+                          <span>{post.authorId?.username ? `📷 Scout @${post.authorId.username}` : '📷 Field Photo'}</span>
                         </div>
                       </div>
                     )}
 
                     {/* Bottom Status Row */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px', gap: '8px', flexWrap: 'wrap' }}>
                       <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono, monospace)', color: 'var(--text-secondary, #524C46)' }}>
                         <span style={{ color: post.hideExact ? '#D97706' : '#15803D' }}>●</span>{' '}
-                        {post.distanceMeters ? `${post.distanceMeters < 1000 ? `${post.distanceMeters}m` : `${(post.distanceMeters/1000).toFixed(1)}km`} away` : '320m away'}{' '}
-                        · {post.hideExact ? 'Approach <500m to unlock pin' : 'Exact Pin Revealed'}
+                        {typeof post.distanceMeters === 'number'
+                          ? `${post.distanceMeters < 1000 ? `${Math.round(post.distanceMeters)}m` : `${(post.distanceMeters / 1000).toFixed(1)}km`} away`
+                          : post.place?.city || 'Nearby'}{' '}
+                        · {post.hideExact ? 'Approach <300m to unlock pin' : 'Exact Pin Revealed'}
                       </div>
 
                       <button
@@ -1309,15 +1309,7 @@ export function ExplorePage({ navigate }) {
         </div>
 
         {/* Right Column (Map with Floating Bottom Card) */}
-        <div
-          className="explore-right-pane"
-          style={{
-            flexGrow: 1,
-            height: '100%',
-            position: 'relative',
-            overflow: 'hidden',
-          }}
-        >
+        <div className="explore-right-pane">
           <OddspotMap
             posts={filteredPosts}
             center={mapCenter}
@@ -1326,36 +1318,6 @@ export function ExplorePage({ navigate }) {
             onSelectPost={(post) => setSelectedPostId(post._id)}
             style={{ width: '100%', height: '100%', borderRadius: 0, border: 'none' }}
           />
-
-          {/* Floating Post a Find Button on Map */}
-          <button
-            type="button"
-            onClick={() => navigate('#/create')}
-            className="floating-map-post-btn"
-            style={{
-              position: 'absolute',
-              top: '14px',
-              right: '14px',
-              zIndex: 1000,
-              padding: '8px 14px',
-              borderRadius: '8px',
-              background: '#B83818',
-              color: '#FFFFFF',
-              border: 'none',
-              fontWeight: 700,
-              fontSize: '12px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: '0 4px 14px rgba(184, 56, 24, 0.45)',
-              cursor: 'pointer',
-              transition: 'all 150ms ease',
-            }}
-            title="Document a new spot at this location"
-          >
-            <span style={{ fontSize: '13px' }}>📍</span>
-            <span>Post a Find</span>
-          </button>
 
           {/* Floating Anomaly Detail Card over map */}
           {selectedPost && (
@@ -1396,7 +1358,7 @@ export function ExplorePage({ navigate }) {
                       ? `${Math.round(selectedPost.distanceMeters)}m away`
                       : selectedPost.place?.city || 'Regional'}
                   </span>
-                  <button type="button" onClick={() => setSelectedPostId(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: 'var(--text-muted)' }}>
+                  <button type="button" onClick={() => setSelectedPostId(null)} aria-label="Dismiss selected spot preview" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: 'var(--text-muted)' }}>
                     ×
                   </button>
                 </div>
@@ -1405,7 +1367,7 @@ export function ExplorePage({ navigate }) {
                   {selectedPost.title}
                 </h4>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono, monospace)', color: 'var(--text-secondary)', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono, monospace)', color: 'var(--text-secondary)', marginBottom: '8px', flexWrap: 'wrap' }}>
                   <span>
                     {selectedPost.hideExact
                       ? '🔒 ~400m Fuzzed Perimeter'
@@ -1425,7 +1387,7 @@ export function ExplorePage({ navigate }) {
                     style={{
                       flexGrow: 1,
                       height: '32px',
-                      background: 'var(--accent-cta, #B83818)',
+                      background: 'var(--accent-cta, #C2410C)',
                       color: 'var(--text-on-accent, #FFFFFF)',
                       border: 'none',
                       borderRadius: '5px',
@@ -1441,11 +1403,42 @@ export function ExplorePage({ navigate }) {
                     <span>🎯</span>
                     <span>Log Verified Visit (≤50m)</span>
                   </button>
-                  <button type="button" title="Bookmark" style={{ width: '32px', height: '32px', background: 'var(--btn-secondary-bg)', border: '1px solid var(--btn-secondary-border)', color: 'var(--btn-secondary-text)', borderRadius: '5px', cursor: 'pointer', fontSize: '12px' }}>
-                    🔖
+                  <button
+                    type="button"
+                    onClick={(e) => handleToggleSave(selectedPost._id, e)}
+                    title={savedSpots.includes(selectedPost._id) ? 'Remove bookmark' : 'Bookmark spot'}
+                    aria-label={savedSpots.includes(selectedPost._id) ? 'Remove saved spot' : 'Save spot'}
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      background: savedSpots.includes(selectedPost._id) ? 'var(--badge-gold-bg)' : 'var(--btn-secondary-bg)',
+                      border: savedSpots.includes(selectedPost._id) ? '1px solid var(--badge-gold-border)' : '1px solid var(--btn-secondary-border)',
+                      color: savedSpots.includes(selectedPost._id) ? 'var(--badge-gold-text)' : 'var(--btn-secondary-text)',
+                      borderRadius: '5px',
+                      cursor: 'pointer',
+                      fontSize: '12px',
+                    }}
+                  >
+                    {savedSpots.includes(selectedPost._id) ? '🔖' : '🏷️'}
                   </button>
-                  <button type="button" title="Share" style={{ width: '32px', height: '32px', background: 'var(--btn-secondary-bg)', border: '1px solid var(--btn-secondary-border)', color: 'var(--btn-secondary-text)', borderRadius: '5px', cursor: 'pointer', fontSize: '12px' }}>
-                    🔗
+                  <button
+                    type="button"
+                    onClick={(e) => handleShareSpot(selectedPost, e)}
+                    title={copiedPostId === selectedPost._id ? 'Link copied!' : 'Copy link to spot'}
+                    aria-label="Share spot link"
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      background: copiedPostId === selectedPost._id ? 'var(--badge-green-bg)' : 'var(--btn-secondary-bg)',
+                      border: copiedPostId === selectedPost._id ? '1px solid var(--badge-green-border)' : '1px solid var(--btn-secondary-border)',
+                      color: copiedPostId === selectedPost._id ? 'var(--badge-green-text)' : 'var(--btn-secondary-text)',
+                      borderRadius: '5px',
+                      cursor: 'pointer',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {copiedPostId === selectedPost._id ? '✓' : '🔗'}
                   </button>
                 </div>
               </div>
