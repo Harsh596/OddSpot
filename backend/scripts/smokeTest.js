@@ -172,8 +172,8 @@ async function run() {
       },
       body: JSON.stringify({
         title: 'Smoke Test Hidden Shrine',
-        latitude: 12.971842,
-        longitude: 77.594891,
+        latitude: 12.950042,
+        longitude: 77.580091,
         city: 'Bengaluru',
         country: 'India',
         hideExact: true,
@@ -186,7 +186,7 @@ async function run() {
 
     const isFuzzedCoords =
       fuzzedPostData.location?.fuzzed === true &&
-      fuzzedPostData.location?.coordinates?.[0] !== 77.594891;
+      fuzzedPostData.location?.coordinates?.[0] !== 77.580091;
     record('9. hideExact post returns fuzzed coordinates in response', isFuzzedCoords);
 
     // 10. Nearby feed sorted by distance and hideExact rounded distance
